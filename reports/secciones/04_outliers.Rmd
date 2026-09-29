@@ -1,0 +1,3 @@
+# Valores atípicos
+
+<!-- Detección univariante y multivariante, causa de cada outlier y tratamiento aplicado. -->

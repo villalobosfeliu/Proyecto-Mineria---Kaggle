@@ -1,0 +1,3 @@
+# Transformación, creación y selección de variables
+
+<!-- Transformaciones, nuevas variables y selección (filtros, wrappers, embedded). -->

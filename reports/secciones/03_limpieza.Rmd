@@ -1,0 +1,3 @@
+# Limpieza de datos
+
+<!-- Tipos, duplicados, normalización de categorías, códigos de valor perdido y reglas de negocio. -->

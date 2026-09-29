@@ -1,0 +1,3 @@
+# Conclusiones
+
+<!-- Modelo final, resultados en Kaggle y lecciones aprendidas. -->

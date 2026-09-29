@@ -1,0 +1,30 @@
+# R / RStudio
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata
+.Renviron
+
+# Datos: no se suben (las reglas prohíben redistribuirlos).
+# Cada miembro los descarga de Kaggle en data/raw/.
+data/raw/*
+!data/raw/.gitkeep
+# Datos intermedios: se regeneran ejecutando los scripts de src/
+data/processed/*
+!data/processed/.gitkeep
+
+# Credenciales de la API de Kaggle
+kaggle.json
+
+# Salidas de knit (se generan en local; la versión final se añade a mano)
+*_cache/
+*_files/
+reports/*.html
+reports/*.pdf
+reports/*.tex
+*.log
+
+# Sistema
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,3 @@
+# Introducción
+
+<!-- Problema, objetivo (predecir GASTOFI_TOTAL), métrica RMSE y datos disponibles. -->

@@ -1,0 +1,42 @@
+---
+title: "ETR Travel Spending Prediction"
+subtitle: "Minería de Datos — Grupo 4"
+author: "Grupo 4"
+date: "`r format(Sys.Date(), '%d/%m/%Y')`"
+lang: es
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+<!-- Este fichero solo junta las secciones. Cada persona escribe en su .Rmd de secciones/. -->
+
+```{r, child = "secciones/01_introduccion.Rmd"}
+```
+
+```{r, child = "secciones/02_eda.Rmd"}
+```
+
+```{r, child = "secciones/03_limpieza.Rmd"}
+```
+
+```{r, child = "secciones/04_outliers.Rmd"}
+```
+
+```{r, child = "secciones/05_missings.Rmd"}
+```
+
+```{r, child = "secciones/06_features.Rmd"}
+```
+
+```{r, child = "secciones/07_modelos.Rmd"}
+```
+
+```{r, child = "secciones/08_conclusiones.Rmd"}
+```

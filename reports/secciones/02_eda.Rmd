@@ -1,0 +1,3 @@
+# Análisis exploratorio
+
+<!-- Diagnóstico de los datos, análisis univariante y bivariante respecto al gasto, comparación train/test. -->

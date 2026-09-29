@@ -1,0 +1,3 @@
+# Valores perdidos
+
+<!-- Diagnóstico (MCAR/MAR/MNAR y estructurales), métodos de imputación comparados y elección final. -->
