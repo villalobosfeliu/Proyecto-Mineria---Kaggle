@@ -95,7 +95,15 @@ no_aplica <- function(x, no_se_pregunta) {
 
 datos <- datos |>
   mutate(
-    sin_paquete = PAQUETE %in% c("No", "No sabe"),
+    # Desplazamientos al centro de trabajo (134 viajes): no se les pregunta con
+    # quién viajan, ni por el paquete, ni por la antelación/reserva. Detectado
+    # en el diagnóstico de 04_missings.R: el "bloque de 134 viajes sin
+    # respuesta" coincide exactamente con estos viajes.
+    desplazamiento = str_detect(MOTIV, "^Desplazamiento al centro"),
+    # Menores de 16 años (37 personas, todas de 15): no se les pregunta por
+    # estudios, actividad económica ni situación profesional.
+    menor = EDAD < 16,
+    sin_paquete = PAQUETE %in% c("No", "No sabe") | desplazamiento,
     coche_propio = TRANSPRIN == "Automóvil u otros vehículos particulares propios o cedidos",
     no_mercado = ALOJAPRIN %in% c(
       "Vivienda en propiedad",
@@ -111,6 +119,10 @@ datos <- datos |>
     )),
     sin_actividades = str_detect(MOTIV, "^(Desplazamiento al centro|Tratamiento de salud)"),
 
+    # Acompañantes y paquete: no se preguntan en desplazamientos al trabajo
+    across(c(starts_with("VIAJA_"), PAQUETE, GASTO_PAQ),
+           \(x) no_aplica(x, desplazamiento)),
+
     # Paquete turístico: solo si PAQUETE = "Sí"
     PPAL_TRANSP_PAQ = no_aplica(PPAL_TRANSP_PAQ, sin_paquete | PAQ_TRANSP %in% "No"),
     PPAL_ALOJA_PAQ  = no_aplica(PPAL_ALOJA_PAQ,  sin_paquete | PAQ_ALOJA %in% "No"),
@@ -118,25 +130,28 @@ datos <- datos |>
            \(x) no_aplica(x, sin_paquete)),
 
     # Transporte: LOW_COST solo en avión, AVE solo en tren; la antelación y la
-    # reserva del transporte no se preguntan con coche propio ni si el
-    # transporte va incluido en el paquete.
+    # reserva del transporte no se preguntan con coche propio, si el
+    # transporte va incluido en el paquete ni en desplazamientos al trabajo.
     LOW_COST = no_aplica(LOW_COST, TRANSPRIN != "Transporte aéreo"),
     AVE      = no_aplica(AVE,      TRANSPRIN != "Tren"),
     across(c(ANT_TRANSP, RESERV_TRANSP),
-           \(x) no_aplica(x, coche_propio | PAQ_TRANSP %in% "Sí")),
+           \(x) no_aplica(x, coche_propio | PAQ_TRANSP %in% "Sí" | desplazamiento)),
 
     # Alojamiento: estrellas solo en hoteles; antelación y reserva solo en
-    # alojamiento de mercado no incluido en un paquete.
+    # alojamiento de mercado no incluido en un paquete (y no en desplazamientos
+    # al trabajo).
     NESTR_PPAL = no_aplica(NESTR_PPAL, ALOJAPRIN != "Hotel o apartahotel"),
     across(c(ANT_ALOJA, RESERV_ALOJA),
-           \(x) no_aplica(x, no_mercado | PAQ_ALOJA %in% "Sí")),
+           \(x) no_aplica(x, no_mercado | PAQ_ALOJA %in% "Sí" | desplazamiento)),
 
     # Quién paga: solo en viajes de trabajo (y el alojamiento, si es de mercado)
     across(c(PAGO_TRANS, PAGO_MANUT), \(x) no_aplica(x, !negocio)),
     PAGO_ALOJA = no_aplica(PAGO_ALOJA, !negocio | no_mercado),
 
-    # Situación profesional: solo si la persona está ocupada
-    SITPROF = no_aplica(SITPROF, RELAECON != "Ocupado"),
+    # Estudios y actividad: no se preguntan a menores de 16 años.
+    # Situación profesional: solo si la persona está ocupada.
+    across(c(NIVELEST, RELAECON), \(x) no_aplica(x, menor)),
+    SITPROF = no_aplica(SITPROF, RELAECON != "Ocupado" | menor),
 
     # Valoración del destino y actividades: no se preguntan en ciertos motivos
     FIDELIDAD_DEST = no_aplica(FIDELIDAD_DEST, sin_valoracion),
@@ -147,8 +162,8 @@ datos <- datos |>
     # los NA de los viajes en los que la pregunta sí aplica.
     GRADO_SATISF_APLICA = if_else(sin_valoracion, "No", "Sí")
   ) |>
-  select(-sin_paquete, -coche_propio, -no_mercado, -negocio,
-         -sin_valoracion, -sin_actividades)
+  select(-desplazamiento, -menor, -sin_paquete, -coche_propio, -no_mercado,
+         -negocio, -sin_valoracion, -sin_actividades)
 
 # 6. Tipos de variable -----------------------------------------------------------
 # Texto -> factor. En las ordinales fijamos el orden lógico de las categorías
@@ -168,7 +183,7 @@ datos <- datos |>
     across(c(ANT_TRANSP, ANT_ALOJA, ANT_PAQ), \(x) factor_con_orden(x, antelacion)),
     NIVELEST = factor_con_orden(NIVELEST, c(
       "Educación primaria o inferior", "Educación secundaria, primera etapa",
-      "Educación secundaria, segunda etapa", "Educación superior")),
+      "Educación secundaria, segunda etapa", "Educación superior", "No aplica")),
     INGR_HOG = factor_con_orden(INGR_HOG, c(
       "Hasta 999 euros", "De 1000 a 1499 euros", "De 1500 a 2499 euros",
       "De 2500 a 3499 euros", "De 3500 a 4999 euros", "5000 euros o más",
@@ -205,7 +220,10 @@ reglas <- validator(
   gasto_paquete = (GASTO_PAQ == "Sí") == (PAQUETE == "Sí"),
   hotel         = if (ALOJAPRIN == "Hotel o apartahotel") NESTR_PPAL != "No aplica",
   avion         = if (TRANSPRIN == "Transporte aéreo") LOW_COST != "No aplica",
-  paquete       = if (PAQUETE == "Sí") PAQ_ALOJA != "No aplica"
+  paquete       = if (PAQUETE == "Sí") PAQ_ALOJA != "No aplica",
+  # TIPOVIAJ y MOTIV identifican los mismos desplazamientos al trabajo
+  desplazamiento = if (TIPOVIAJ == "Desplazamiento al centro de trabajo") PAQUETE == "No aplica",
+  menores       = if (EDAD < 16) NIVELEST == "No aplica"
 )
 
 validacion <- confront(datos, reglas)

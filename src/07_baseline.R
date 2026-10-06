@@ -54,7 +54,9 @@ predecir_rf <- function(m, nuevos) {
   if (m$en_log) exp(p) * m$correccion else p
 }
 
-rf_euros <- function(entreno, nuevos) predecir_rf(ajustar_rf(entreno), nuevos)
+# rf_euros es exactamente rf_baseline() de 00_funciones.R, que usan las demás
+# fases para evaluar sus cambios.
+rf_euros <- rf_baseline
 rf_log   <- function(entreno, nuevos) predecir_rf(ajustar_rf(entreno, en_log = TRUE), nuevos)
 
 # 2.1 Gasto en euros
