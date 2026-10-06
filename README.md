@@ -48,6 +48,25 @@ git push -u origin nombre-de-la-tarea
 Después se abre un **Pull Request** en GitHub y **otro miembro del equipo lo revisa** antes de
 hacer merge. Así todos conocemos todo el código (el profesorado puede pedir explicarlo).
 
+## Cómo evaluar un cambio (validación cruzada)
+
+Todas las decisiones se comparan con el mismo procedimiento: 5 folds fijos agrupados por
+`grupo_dup` (`src/06_validacion.R`) y la función `evaluar_cv()` de `src/00_funciones.R`.
+
+```r
+source(here::here("src", "00_funciones.R"))
+datos <- readRDS(here("data", "processed", "03_datos.rds")) |> preparar_minimo()
+train <- datos |> filter(set == "train")
+
+mi_modelo <- function(entreno, nuevos) {
+  # entrenar con `entreno` y devolver las predicciones (en euros) para `nuevos`
+}
+evaluar_cv(train, mi_modelo, "nombre del modelo")
+```
+
+Referencias actuales (RMSE de CV): modelo nulo (media) **558.07** · baseline Random Forest
+(`src/07_baseline.R`) **223.25**. Un cambio solo se queda si baja el RMSE del baseline.
+
 ## Normas del equipo
 
 - **Rutas:** usar siempre `here::here("data", "raw", "train.csv")`, nunca rutas absolutas ni
