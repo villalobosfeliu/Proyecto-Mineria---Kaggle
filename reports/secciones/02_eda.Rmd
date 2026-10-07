@@ -18,6 +18,142 @@ afectadas por los valores perdidos estructurales, que ahora aparecen como la cat
 "No aplica". Las relaciones con el gasto solo pueden estudiarse en train
 (`r num(nrow(eda_tr), 0)` viajes), que es el único conjunto con la variable objetivo.
 
+## Variables del conjunto de datos
+
+Cada fila es un viaje realizado por un residente en España, procedente de la Encuesta de Turismo de
+Residentes (ETR) del INE: `r num(sum(eda_dat$set == "train"), 0)` viajes en train y
+`r num(sum(eda_dat$set == "test"), 0)` en test. Las variables se agrupan en bloques temáticos.
+Las descripciones vienen de la página de datos de la competición, completadas con lo que se
+comprobó en la limpieza (sección 3) para las variables que Kaggle no documenta.
+
+```{r eda-diccionario}
+eda_acti <- names(eda_dat)[startsWith(names(eda_dat), "ACTI_")]
+eda_dicc <- tribble(
+  ~Bloque, ~vars, ~Descripción,
+  "Objetivo", "GASTOFI_TOTAL",
+    "Gasto total del viaje en euros (solo en train)",
+  "Destino", "PAISDEST",
+    "Zona de destino: España, Resto de Europa, África, América o Resto del mundo",
+  "Destino", "CCAADEST",
+    "Comunidad autónoma de destino (\"Extranjero\" si es fuera de España)",
+  "Destino", "PROVDEST",
+    "Provincia de destino (\"Extranjero\" si es fuera de España)",
+  "Destino", "DESTESP",
+    "Si el destino está en España (repite la información de PAISDEST)",
+  "Viaje", "MOTIV",
+    "Motivo principal: sol y playa, cultural, visita a familiares, trabajo, salud...",
+  "Viaje", "TIPOVIAJ",
+    "Tipo de viaje: fin de semana, puente, vacaciones de verano, trabajo, estudio, otros",
+  "Viaje", "NPERNOC",
+    "Número de noches",
+  "Viaje", "BLOQUE_ETAPAS",
+    "Información sobre las etapas del viaje (Sí / No)",
+  "Compañía", paste0("VIAJA_", c("SOLO", "PAREJA", "HIJOS", "OTROSFAMILIARES", "AMIGOS", "COMPTRABAJO")),
+    "Con quién viaja: solo, pareja, hijos, otros familiares, amigos, compañeros de trabajo",
+  "Compañía", c("MIEMV", "MIEMV_15MAS", "MIEMV_15MENOS"),
+    "Miembros del hogar que viajan: total, de 15 años o más y menores de 15 (MIEMV es la suma)",
+  "Alojamiento", "ALOJAPRIN",
+    "Tipo de alojamiento principal: hotel, vivienda en alquiler, casa propia o de familiares, camping...",
+  "Alojamiento", "NESTR_PPAL",
+    "Estrellas del hotel (solo si el alojamiento es un hotel)",
+  "Alojamiento", c("ANT_ALOJA", "RESERV_ALOJA"),
+    "Antelación y forma de reserva del alojamiento (solo alojamiento de pago)",
+  "Transporte", "TRANSPRIN",
+    "Medio de transporte principal: coche propio, avión, tren, autobús, ferry...",
+  "Transporte", "LOW_COST",
+    "Si la compañía aérea era de bajo coste (solo en avión)",
+  "Transporte", "AVE",
+    "Si se usó el AVE (solo en tren)",
+  "Transporte", c("ANT_TRANSP", "RESERV_TRANSP"),
+    "Antelación y forma de reserva del transporte (no aplica con coche propio)",
+  "Paquete turístico", "PAQUETE",
+    "Si el viaje se contrató como paquete turístico",
+  "Paquete turístico", c("PAQ_TRANSP", "PAQ_ALOJA", "PAQ_COMBEB", "PAQ_ACT"),
+    "Qué incluía el paquete: transporte, alojamiento, comidas y bebidas, actividades",
+  "Paquete turístico", c("PPAL_TRANSP_PAQ", "PPAL_ALOJA_PAQ"),
+    "Si el transporte o el alojamiento principal formaban parte del paquete",
+  "Paquete turístico", c("ANT_PAQ", "RESERV_PAQ"),
+    "Antelación y forma de reserva del paquete",
+  "Quién paga", c("PAGO_ALOJA", "PAGO_TRANS", "PAGO_MANUT"),
+    "Quién pagó el alojamiento, el transporte y la manutención (solo viajes de trabajo)",
+  "Partidas de gasto", paste0("GASTO_", c("PAQ", "ALOJA", "TRANS", "BAREST", "ACT", "BIENDUR", "RESTO")),
+    "Si hubo gasto en paquete, alojamiento, transporte, bares y restaurantes, actividades, bienes duraderos y resto (Sí / No; no son importes). No documentadas en Kaggle",
+  "Actividades", eda_acti,
+    "Actividades realizadas: deportes, naturaleza, cultura, ciudades, playa, gastronomía, compras, familia...",
+  "Valoración", "GRADO_SATISF",
+    "Satisfacción con el viaje, de 0 a 10 (no se pregunta en todos los motivos)",
+  "Valoración", "FIDELIDAD_DEST",
+    "Fidelidad o repetición del destino",
+  "Viajero", c("SEXO", "EDAD"),
+    "Sexo y edad del viajero",
+  "Viajero", c("ECIVIL", "CONV"),
+    "Estado civil y si convive en pareja",
+  "Viajero", "NIVELEST",
+    "Nivel de estudios (no se pregunta a menores de 16 años)",
+  "Viajero", c("RELAECON", "SITPROF"),
+    "Relación con la actividad económica (ocupado, parado, jubilado...) y situación profesional (solo ocupados)",
+  "Viajero", c("PAISNAC", "NACION", "PAISNACIO"),
+    "País de nacimiento, nacionalidad (española, extranjera o ambas) y país de la nacionalidad",
+  "Hogar y residencia", "CCAA_RESIDENCIA",
+    "Comunidad autónoma de residencia (venía codificada; se pasó a los nombres del INE)",
+  "Hogar y residencia", c("TAMAMU", "URBA"),
+    "Tamaño del municipio de residencia y grado de urbanización",
+  "Hogar y residencia", "TIPHOGAR",
+    "Tipo de hogar: unipersonal, pareja con o sin hijos, monoparental, otro",
+  "Hogar y residencia", "MH",
+    "Número de miembros del hogar. No documentada en Kaggle: siempre es mayor o igual que MIEMV",
+  "Hogar y residencia", "VIVSEC",
+    "Si el hogar tiene segunda vivienda. No documentada en Kaggle: todos los que se alojan en vivienda propia tienen \"Sí\"",
+  "Hogar y residencia", "INGR_HOG",
+    "Ingresos mensuales del hogar, por intervalos (incluye \"No contesta\")",
+  "Creadas en la limpieza", "GRADO_SATISF_APLICA",
+    "Si la pregunta de satisfacción se hace en ese viaje (marca los NA estructurales de GRADO_SATISF)"
+)
+
+# Tipo de una variable: numérica (rango) o categórica (nº de categorías)
+eda_tipo_1 <- function(v) {
+  x <- eda_dat[[v]]
+  if (is.numeric(x)) {
+    paste0("numérica (", num(min(x, na.rm = TRUE), 0), "–", num(max(x, na.rm = TRUE), 0), ")")
+  } else {
+    paste0("categórica (", nlevels(x), " categorías)")
+  }
+}
+
+# Tipo de un grupo de variables: resumido si todas son del mismo tipo
+eda_tipo <- function(vars) {
+  xs <- map(vars, \(v) eda_dat[[v]])
+  es_num <- map_lgl(xs, is.numeric)
+  if (length(vars) == 1) return(str_to_sentence(eda_tipo_1(vars)))
+  if (!any(es_num)) {
+    k <- range(map_int(xs, nlevels))
+    niveles <- if (k[1] == k[2]) k[1] else paste0(k[1], "–", k[2])
+    return(paste0(length(vars), " categóricas (", niveles, " categorías)"))
+  }
+  if (all(es_num)) {
+    r <- range(unlist(xs), na.rm = TRUE)
+    return(paste0(length(vars), " numéricas (", num(r[1], 0), "–", num(r[2], 0), ")"))
+  }
+  str_to_sentence(paste(map_chr(vars, eda_tipo_1), collapse = "; "))
+}
+
+eda_dicc |>
+  mutate(
+    Variables = map_chr(vars, \(v) if (length(v) > 3) paste0(str_extract(v[1], "^[A-Z]+_"), "* (", length(v), ")")
+                                    else paste(v, collapse = ", ")),
+    Tipo = map_chr(vars, eda_tipo),
+    Bloque = if_else(Bloque == lag(Bloque, default = ""), "", Bloque)
+  ) |>
+  select(Bloque, Variables, Tipo, Descripción) |>
+  kable(caption = "Variables del conjunto de datos (tras la limpieza)", align = "llll")
+```
+
+Además, el fichero original incluía `MES` y `ANYO`, que se eliminaron porque valen siempre "Agosto"
+y 2025 (varianza nula), y un identificador `ID` sin información predictiva. En total, los modelos
+disponen de **`r length(eda_vars)` predictores**, casi todos categóricos
+(`r length(eda_cat)` frente a `r length(eda_num)` numéricos). Las categorías "No aplica",
+"No sabe" y "No contesta" se explican en la sección 3.
+
 ## Variable objetivo: el gasto total del viaje
 
 ```{r eda-objetivo-tabla}
