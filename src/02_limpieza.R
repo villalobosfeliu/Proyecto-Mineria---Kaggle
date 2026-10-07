@@ -14,7 +14,13 @@
 #   5. NA estructurales -> categoría "No aplica".
 #   6. Tipos: texto -> factor, con orden lógico en las ordinales.
 #   7. Reglas de negocio (paquete validate).
-#   8. Duplicados: se mantienen y se identifican para la validación cruzada.
+#   8. Eliminar copias exactas (variables que se deducen por completo de otra).
+#   9. Duplicados: se mantienen y se identifican para la validación cruzada.
+#
+# Criterio para eliminar variables: si para decidirlo NO hace falta un modelo
+# (constantes, copias exactas), se hace aquí; si hace falta comparar con
+# validación cruzada (agrupar categorías, quitar variables parecidas pero no
+# idénticas), se hace en 05_features.R.
 #
 # Lo que queda como NA después de este script son valores perdidos REALES,
 # que se imputarán en 04_missings.R.
@@ -214,10 +220,13 @@ reglas <- validator(
   edad          = EDAD >= 15 & EDAD <= 100,
   satisf_rango  = GRADO_SATISF >= 0 & GRADO_SATISF <= 10,
   destino       = (CCAADEST == "Extranjero") == (PAISDEST != "España"),
-  # DESTESP repite la información de PAISDEST -> redundante (fase de selección)
+  # Copias exactas (se eliminan en el paso 8):
+  # DESTESP se deduce de PAISDEST
   destesp       = (DESTESP == "Sí") == (PAISDEST == "España"),
-  # GASTO_PAQ repite la información de PAQUETE -> redundante
+  # GASTO_PAQ se deduce de PAQUETE
   gasto_paquete = (GASTO_PAQ == "Sí") == (PAQUETE == "Sí"),
+  # PAISNACIO se deduce de NACION ("Española y extranjera" -> Extranjero)
+  nacionalidad  = (PAISNACIO == "España") == (NACION == "Sólo española"),
   hotel         = if (ALOJAPRIN == "Hotel o apartahotel") NESTR_PPAL != "No aplica",
   avion         = if (TRANSPRIN == "Transporte aéreo") LOW_COST != "No aplica",
   paquete       = if (PAQUETE == "Sí") PAQ_ALOJA != "No aplica",
@@ -229,7 +238,26 @@ reglas <- validator(
 validacion <- confront(datos, reglas)
 summary(validacion) |> select(name, items, passes, fails, nNA)
 
-# 8. Duplicados --------------------------------------------------------------------
+# 8. Copias exactas -----------------------------------------------------------------
+# Las reglas destesp, gasto_paquete y nacionalidad se cumplen en el 100 % de los
+# viajes: DESTESP, GASTO_PAQ y PAISNACIO se deducen por completo de PAISDEST,
+# PAQUETE y NACION. Se elimina siempre la que se deduce de la otra, porque la
+# otra tiene más información ("No sabe" en PAQUETE, "Española y extranjera" en
+# NACION). Mismo criterio que MES y ANYO en el paso 1: no aportan nada nuevo y no
+# hace falta un modelo para saberlo (lab, apartado 5.1, preselección).
+# Se guardan aparte para el EDA (sección 2 del informe), que describe todas las
+# variables originales.
+copias <- c("DESTESP", "GASTO_PAQ", "PAISNACIO")
+stopifnot(
+  summary(validacion) |>
+    filter(name %in% c("destesp", "gasto_paquete", "nacionalidad")) |>
+    pull(fails) |>
+    sum() == 0
+)
+saveRDS(datos |> select(ID, all_of(copias)), here("data", "processed", "02_copias.rds"))
+datos <- datos |> select(-all_of(copias))
+
+# 9. Duplicados --------------------------------------------------------------------
 # Se MANTIENEN: parecen viajes repetidos de la misma persona (mismo perfil y
 # mismo gasto) y test contiene filas del mismo tipo, así que forman parte de la
 # población que hay que predecir. Eliminarlos cambiaría esa distribución.
@@ -245,7 +273,7 @@ datos |>
   count(grupo_dup, name = "filas") |>
   count(filas, name = "grupos")  # grupos de 1, 2, 3... filas idénticas
 
-# 9. Resumen: valores perdidos antes y después ---------------------------------
+# 10. Resumen: valores perdidos antes y después --------------------------------
 na_despues <- colSums(is.na(datos))
 tibble(variable = names(na_antes), na_antes = na_antes) |>
   inner_join(tibble(variable = names(na_despues), na_despues = na_despues),
@@ -259,5 +287,5 @@ tibble(variable = names(na_antes), na_antes = na_antes) |>
 # de los viajes en los que la pregunta aplica:
 sum(is.na(datos$GRADO_SATISF) & datos$GRADO_SATISF_APLICA == "Sí")  # 147
 
-# 10. Guardar ------------------------------------------------------------------
+# 11. Guardar ------------------------------------------------------------------
 saveRDS(datos, here("data", "processed", "02_datos.rds"))

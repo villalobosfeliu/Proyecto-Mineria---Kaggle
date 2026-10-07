@@ -266,7 +266,7 @@ precision <- map(names(metodos), \(nombre) {
   list_rbind()
 precision
 # - missForest es el mejor en todo: error en actividades del 7,4 % (error
-#   equilibrado 0,32), valoración (0,34) y satisfacción (RMSE 1,22 sobre 10).
+#   equilibrado 0,32), valoración (0,31) y satisfacción (RMSE 1,22 sobre 10).
 # - kNN queda muy cerca en actividades; MIMMI y MICE, bastante peor.
 # - La moda acierta el 90 % de las actividades... pero no recupera ningún "Sí"
 #   (error equilibrado 0,5): por eso no se usa el % de aciertos como criterio.
@@ -300,8 +300,8 @@ distribucion <- map(names(imputados), \(nombre) {
 distribucion
 # - Solo missForest y la moda no imputan nada imposible; MIMMI imputa 85
 #   "No aplica" en preguntas que sí aplicaban (el cluster está dominado por
-#   viajes de trabajo o salud), kNN 13 y MICE 12.
-# - Los métodos imputan menos "Sí" (4-9 %) que en los observados (10 %). Puede
+#   viajes de trabajo o salud), kNN 14 y MICE 15.
+# - Los métodos imputan menos "Sí" (4-10 %) que en los observados (10 %). Puede
 #   ser correcto: los viajes sin actividades gastan menos y probablemente
 #   hicieron menos actividades.
 
@@ -319,7 +319,7 @@ cv_metodos <- c(
                                            rf_baseline, "M0 NA como categoría")),
   imap(imputados, \(Xi, nombre) evaluar_cv(con_imputacion(Xi), rf_baseline, nombre))
 )
-# Todos entre 223,7 y 224,3: diferencias muy por debajo de la variabilidad
+# Todos entre 222,1 y 223,2: diferencias muy por debajo de la variabilidad
 # entre folds (sd ~ 24). Con solo el 3,4 % de viajes afectados, el método de
 # imputación no cambia la capacidad predictiva; se elige por su calidad.
 
@@ -350,7 +350,7 @@ con_indicador <- datos_final |>
 cv_indicador <- evaluar_cv(preparar_minimo(con_indicador) |> filter(set == "train"),
                            rf_baseline, paste(mejor, "+ indicador"))
 if (cv_indicador$rmse < cv_metodos[[mejor]]$rmse) datos_final <- con_indicador
-# Resultado: no mejora (224,2 frente a 224,0), así que no se añade. Se puede
+# Resultado: no mejora (222,9 frente a 222,5), así que no se añade. Se puede
 # volver a probar con el modelo final en la fase de modelos.
 
 # Comprobación: los únicos NA que quedan son los estructurales de GRADO_SATISF

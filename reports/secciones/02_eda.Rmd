@@ -2,7 +2,10 @@
 
 ```{r eda-setup, include = FALSE}
 source(here::here("reports", "comun.R"))  # para poder compilar la sección sola
-eda_dat <- readRDS(here("data", "processed", "04_datos.rds"))
+# El EDA describe todas las variables originales: se vuelven a unir las tres
+# copias exactas que la limpieza elimina (DESTESP, GASTO_PAQ, PAISNACIO).
+eda_dat <- readRDS(here("data", "processed", "04_datos.rds")) |>
+  left_join(readRDS(here("data", "processed", "02_copias.rds")), by = "ID")
 eda_tr  <- eda_dat |> filter(set == "train") |> mutate(log_gasto = log(GASTOFI_TOTAL))
 eda_vars <- predictores(eda_dat)
 eda_cat  <- eda_vars[map_lgl(eda_dat[eda_vars], is.factor)]
@@ -149,10 +152,11 @@ eda_dicc |>
 ```
 
 Además, el fichero original incluía `MES` y `ANYO`, que se eliminaron porque valen siempre "Agosto"
-y 2025 (varianza nula), y un identificador `ID` sin información predictiva. En total, los modelos
-disponen de **`r length(eda_vars)` predictores**, casi todos categóricos
+y 2025 (varianza nula), y un identificador `ID` sin información predictiva. En total hay
+**`r length(eda_vars)` predictores**, casi todos categóricos
 (`r length(eda_cat)` frente a `r length(eda_num)` numéricos). Las categorías "No aplica",
-"No sabe" y "No contesta" se explican en la sección 3.
+"No sabe" y "No contesta" se explican en la sección 3, donde también se eliminan las tres copias
+exactas que se detectan en el apartado de relaciones entre predictores.
 
 ## Variable objetivo: el gasto total del viaje
 
@@ -365,7 +369,7 @@ eda_v |>
 - **Redundancias exactas (V = 1):**
   - La provincia determina la comunidad de destino (`PROVDEST` → `CCAADEST`), y esta determina si
     el destino es España (`DESTESP`).
-  - `GASTO_PAQ` repite `PAQUETE`, y `NACION` repite `PAISNACIO`.
+  - `GASTO_PAQ` se deduce de `PAQUETE`, y `PAISNACIO` de `NACION`.
   - `GRADO_SATISF_APLICA` se construyó a partir del motivo del viaje (y coincide con el
     "No aplica" de `FIDELIDAD_DEST`).
 - **Casi redundantes:** las variables del alojamiento (`GASTO_ALOJA`, `ALOJAPRIN`, `ANT_ALOJA`,
@@ -390,8 +394,9 @@ Entre las numéricas, `MIEMV` es exactamente la suma de `MIEMV_15MAS` y `MIEMV_1
    interacción solos; en los modelos lineales habría que crearla.
 4. **Variables nuevas:** número de partidas con gasto, número de actividades, viaje dentro de la
    propia comunidad y alojamiento de pago frente a gratuito.
-5. **Variables redundantes que pueden eliminarse:** `DESTESP`, `GASTO_PAQ`, `NACION` (o
-   `PAISNACIO`) y `MIEMV_15MAS` o `MIEMV_15MENOS`.
+5. **Variables redundantes que pueden eliminarse:** `DESTESP`, `GASTO_PAQ` y `PAISNACIO`
+   (cada una se deduce por completo de otra con más información) y, en los modelos lineales,
+   `MIEMV_15MAS` o `MIEMV_15MENOS`.
 6. **Variables con poca relación** (sexo, tipo de hogar, convivencia, varias actividades):
    candidatas a descartar, a confirmar con métodos de selección integrados (importancia de *random
    forest*, LASSO).
