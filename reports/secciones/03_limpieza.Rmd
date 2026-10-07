@@ -2,6 +2,192 @@
 
 ```{r limpieza-setup, include = FALSE}
 source(here::here("reports", "comun.R"))  # para poder compilar la sección sola
+lim_01  <- readRDS(here("data", "processed", "01_datos.rds"))
+lim_02  <- readRDS(here("data", "processed", "02_datos.rds"))
+lim_res <- readRDS(here("data", "processed", "02_resultados.rds"))
+lim_b   <- readRDS(here("data", "processed", "07_resultados.rds"))$resumen
+lim_na  <- lim_res$na
+lim_n   <- nrow(lim_01)
 ```
 
-<!-- Tipos, duplicados, normalización de categorías, códigos de valor perdido y reglas de negocio. -->
+La limpieza (`src/02_limpieza.R`) sigue el laboratorio *Advanced Preprocessing* (apartados 2 y 7)
+y el informe técnico de la clase 3 (fases V y VI). Su objetivo es dejar los datos **sin errores y sin
+ambigüedades**, pero **sin eliminar ninguna fila ni inventar ningún valor**: no imputa ni trata los
+outliers, que se abordan en las secciones 4 y 5. Al terminar, un NA significa siempre que falta la
+respuesta de verdad.
+
+## Variables sin información
+
+- **Constantes.** `MES` y `ANYO` valen siempre "Agosto" y 2025 (varianza nula, laboratorio 5.1.1).
+  Esto indica además que la partición entre train y test **no es temporal** sino aleatoria, y que
+  sirve la validación cruzada habitual.
+- **Copias exactas.** Las reglas de validación del apartado 3.6 demuestran que `DESTESP` se deduce
+  por completo de `PAISDEST`, `GASTO_PAQ` de `PAQUETE` y `PAISNACIO` de `NACION`, en el 100 % de los
+  viajes. Se elimina siempre la que se deduce de la otra, que tiene más información (por ejemplo,
+  `PAQUETE` incluye "No sabe" y `NACION` distingue la doble nacionalidad).
+
+Las dos decisiones siguen el criterio de la introducción: para saber que estas variables no aportan
+nada no hace falta ningún modelo. Las variables parecidas pero no idénticas se dejan para la fase de
+variables (sección 6).
+
+## Errores de texto y codificación
+
+- **Normalización terminológica** (informe técnico, fase V): se corrigieron las erratas
+  "Autubús", "presencialemnte", "presencialemente" y "travñes", y los espacios dobles en las
+  etiquetas. Así una misma categoría no puede aparecer escrita de dos formas.
+- **`CCAA_RESIDENCIA`** venía como códigos del 01 al 19. Se tradujeron a los nombres de las
+  comunidades según la lista oficial del INE (información pública, permitida por la regla 7 de la
+  competición) y con los mismos nombres que `CCAADEST`, para poder comparar origen y destino.
+
+```{r limpieza-ccaa}
+lim_ccaa <- lim_res$ccaa
+```
+
+La traducción se comprobó con los propios datos: en `r sum(lim_ccaa$coincide)` de las
+`r nrow(lim_ccaa)` comunidades el destino más frecuente de sus residentes es la propia comunidad,
+y las excepciones son lógicas
+(`r paste(lim_ccaa |> filter(!coincide) |> transmute(t = paste0(CCAA_RESIDENCIA, " → ", CCAADEST)) |> pull(t), collapse = "; ")`).
+
+## Códigos de valor perdido
+
+El primer paso del tratamiento de los valores perdidos es **estandarizar sus códigos** (clase 3).
+Además de las celdas vacías, los datos usan tres códigos:
+
+```{r limpieza-codigos}
+lim_codigos <- c("No sabe", "No contesta", "No procede")
+lim_01 |>
+  select(where(is.character), -set, -ID) |>
+  pivot_longer(everything(), names_to = "Variable", values_to = "valor") |>
+  filter(valor %in% lim_codigos) |>
+  count(valor, Variable) |>
+  group_by(Código = valor) |>
+  summarise(Viajes = sum(n), Variables = paste(Variable, collapse = ", ")) |>
+  mutate(Decisión = case_when(
+    Código == "No procede"  ~ "Pasa a \"No aplica\" (significa lo mismo que los NA estructurales)",
+    Código == "No sabe"     ~ "Se mantiene como categoría: no saber también es información",
+    Código == "No contesta" ~ "Se mantiene como categoría y no se imputa (MNAR, ver abajo)")) |>
+  kable(caption = "Códigos de valor perdido distintos de NA", align = "lrll")
+```
+
+`INGR_HOG = "No contesta"` es el ejemplo de mecanismo **MNAR** de la clase 3: los hogares con
+ingresos altos tienden a no declararlos. Imputarlo con los ingresos de hogares parecidos
+introduciría un sesgo, así que se deja como una categoría más.
+
+## Valores perdidos estructurales
+
+En una encuesta, muchas preguntas solo se hacen en ciertos viajes: a quien viaja en coche no se le
+pregunta si su vuelo era de bajo coste. Esa celda vacía no es una respuesta que falte, sino una
+pregunta que **no aplica**: es un valor perdido **estructural** (informe técnico de la clase 3,
+fase VI). Imputarlo sería inventar respuestas imposibles, y además haría parecer casi vacías
+variables que en realidad están completas.
+
+Por eso se recodificaron como la categoría **"No aplica"**, con una regla para cada grupo de
+variables. Solo se aplicó una regla cuando se cumplía en el **100 %** de los casos: la variable está
+vacía en todos los viajes que cumplen la condición. Si la condición es desconocida (por ejemplo,
+no se sabe si hubo paquete), el NA se mantiene como valor perdido real.
+
+```{r limpieza-estructurales}
+lim_pct_na <- function(v, col) {
+  x <- lim_na[[col]][lim_na$variable == v]
+  pct(x / lim_n)
+}
+tribble(
+  ~Variables, ~`"No aplica" cuando...`, ~rep,
+  "`PAQ_*`, `PPAL_*_PAQ`, `ANT_PAQ`, `RESERV_PAQ`", "No hubo paquete turístico", "PAQ_ALOJA",
+  "`VIAJA_*`, `PAQUETE`", "Es un desplazamiento al centro de trabajo", "VIAJA_SOLO",
+  "`LOW_COST`", "No se viajó en avión", "LOW_COST",
+  "`AVE`", "No se viajó en tren", "AVE",
+  "`ANT_TRANSP`, `RESERV_TRANSP`", "Coche propio, transporte incluido en el paquete o desplazamiento al trabajo", "ANT_TRANSP",
+  "`NESTR_PPAL`", "El alojamiento no es un hotel", "NESTR_PPAL",
+  "`ANT_ALOJA`, `RESERV_ALOJA`", "Alojamiento gratuito (casa propia, de familiares...), incluido en el paquete o desplazamiento al trabajo", "ANT_ALOJA",
+  "`PAGO_*`", "No es un viaje de trabajo (o el alojamiento era gratuito)", "PAGO_ALOJA",
+  "`SITPROF`", "La persona no está ocupada o es menor de 16 años", "SITPROF",
+  "`NIVELEST`, `RELAECON`", "Menor de 16 años", "NIVELEST",
+  "`FIDELIDAD_DEST`", "Motivos en los que no se pregunta (visitas a familiares, trabajo, salud...)", "FIDELIDAD_DEST",
+  "`ACTI_*`", "Desplazamiento al trabajo o tratamiento de salud", "ACTI_PLAYA"
+) |>
+  mutate(`NA antes` = map_chr(rep, \(v) lim_pct_na(v, "na_antes")),
+         `NA reales después` = map_chr(rep, \(v) lim_pct_na(v, "na_despues"))) |>
+  select(-rep) |>
+  kable(caption = "Reglas de NA estructurales (porcentaje sobre todos los viajes; en los grupos se muestra una variable representativa)",
+        align = "llrr")
+```
+
+Las reglas del desplazamiento al trabajo y de los menores se descubrieron al diagnosticar los
+valores perdidos (sección 5): un bloque de 134 viajes sin respuestas coincidía exactamente con los
+desplazamientos al trabajo, y las 37 personas sin estudios ni situación laboral tenían todas 15
+años.
+
+`GRADO_SATISF` es la excepción: al ser numérica no admite la categoría "No aplica", así que sus
+NA estructurales se mantienen y se marcan con una variable nueva, `GRADO_SATISF_APLICA`.
+
+## Tipos de variable
+
+Las variables de texto se convirtieron en factores. En las ordinales (antelación de la reserva,
+nivel de estudios, ingresos, tamaño del municipio y estrellas del hotel) se fijó el orden lógico de
+las categorías en lugar del alfabético, con "No sabe", "No contesta" y "No aplica" al final. Se
+comprobó que ninguna categoría quedaba fuera del orden definido, porque en ese caso R la habría
+convertido en NA sin avisar.
+
+## Reglas de negocio
+
+Una regla de negocio es algo que debe cumplirse siempre si los datos son coherentes. Detecta errores
+que no se ven variable a variable: cada valor puede ser normal por separado y la combinación,
+imposible. Siguiendo el apartado 7 del laboratorio (*Validación y control de calidad*), se
+definieron `r nrow(lim_res$validacion)` reglas con el paquete `validate`:
+
+```{r limpieza-reglas}
+tribble(
+  ~name, ~Comprueba,
+  "miembros", "Miembros del hogar que viajan = mayores de 15 + menores de 15",
+  "hogar", "Tamaño del hogar (MH) ≥ miembros que viajan (MIEMV)",
+  "viaja_solo", "Si viaja solo, viaja un único miembro del hogar",
+  "noches", "Al menos una noche",
+  "edad", "Edad entre 15 y 100 años",
+  "satisf_rango", "Satisfacción entre 0 y 10",
+  "destino", "Destino \"Extranjero\" si y solo si el país no es España",
+  "destesp", "DESTESP coincide con PAISDEST = España",
+  "gasto_paquete", "GASTO_PAQ coincide con PAQUETE",
+  "nacionalidad", "PAISNACIO coincide con NACION",
+  "hotel", "Si se aloja en hotel, constan las estrellas (o \"No sabe\")",
+  "avion", "Si viaja en avión, consta si era de bajo coste",
+  "paquete", "Si hay paquete, consta qué incluye",
+  "desplazamiento", "TIPOVIAJ y MOTIV marcan los mismos desplazamientos al trabajo",
+  "menores", "A los menores de 16 no se les pregunta por estudios"
+) |>
+  inner_join(lim_res$validacion, by = "name") |>
+  transmute(Regla = name, Comprueba, Cumplen = num(passes, 0), Incumplen = num(fails, 0),
+            `No evaluables` = num(nNA, 0)) |>
+  kable(caption = "Reglas de negocio comprobadas con validate", align = "llrrr")
+```
+
+**Ninguna regla se incumple.** Los casos "no evaluables" son viajes en los que falta alguno de los
+datos de la regla (por ejemplo, la satisfacción en los viajes en los que no se pregunta). Algunas
+reglas confirman interpretaciones de variables que Kaggle no documenta: `MH` es siempre mayor o
+igual que `MIEMV`, lo que indica que `MH` es el tamaño del hogar y `MIEMV` los miembros del hogar que
+viajan.
+
+## Viajes duplicados
+
+```{r limpieza-duplicados}
+lim_dup <- lim_res$grupos_dup
+lim_rf_grupos <- lim_b$rmse_cv[str_detect(lim_b$modelo, "^Random Forest \\(euros")]
+lim_rf_filas  <- lim_b$rmse_cv[str_detect(lim_b$modelo, "sin agrupar")]
+lim_test_dup  <- sum(lim_02$set == "test" &
+                     lim_02$grupo_dup %in% lim_02$grupo_dup[lim_02$set == "train"])
+```
+
+Hay viajes con exactamente los mismos predictores: `r sum(lim_dup$grupos[lim_dup$filas > 1])`
+grupos de entre 2 y `r max(lim_dup$filas)` viajes idénticos, casi siempre con el mismo gasto al
+céntimo. Además, `r lim_test_dup` viajes de test son idénticos a alguno de train.
+
+El laboratorio recomienda eliminar los duplicados, pero aquí **se mantienen**: parecen viajes
+repetidos de una misma persona (por ejemplo, varios viajes iguales de una noche) y el test contiene
+casos del mismo tipo, así que forman parte de la población que hay que predecir.
+
+El riesgo de mantenerlos está en la validación: si una copia cae en el entrenamiento y otra en la
+validación, el modelo "acierta" porque ya ha visto ese viaje. Por eso cada grupo de viajes idénticos
+recibe un identificador (`grupo_dup`) y la validación cruzada se hace **por grupos** (sección 7).
+Con *folds* aleatorios por fila, el RMSE del modelo de referencia sale `r num(lim_rf_grupos - lim_rf_filas, 1)` €
+más bajo (`r num(lim_rf_filas, 2)` frente a `r num(lim_rf_grupos, 2)` €), una estimación algo
+optimista que los *folds* por grupos evitan.

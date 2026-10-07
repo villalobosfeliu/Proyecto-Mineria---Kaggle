@@ -96,14 +96,22 @@ pred_test <- predecir_rf(modelo_final, test)
 summary(pred_test)
 summary(train$GASTOFI_TOTAL)
 
-tibble(variable = names(modelo_final$variable.importance),
-       importancia = modelo_final$variable.importance) |>
+importancia <- tibble(variable = names(modelo_final$variable.importance),
+                      importancia = modelo_final$variable.importance) |>
+  arrange(desc(importancia))
+
+importancia |>
   slice_max(importancia, n = 15) |>
   ggplot(aes(importancia, fct_reorder(variable, importancia))) +
   geom_col(fill = "steelblue") +
   labs(title = "Baseline: 15 variables más importantes (Random Forest)",
        x = "Importancia (reducción de impureza)", y = NULL) +
   theme_minimal()
+
+# Resultados para el informe (reports/secciones/07_modelos.Rmd)
+saveRDS(list(resumen = resumen, importancia = importancia, usar_log = usar_log,
+             pred_test = summary(pred_test)),
+        here("data", "processed", "07_resultados.rds"))
 
 # 6. Fichero para Kaggle ---------------------------------------------------------
 escribir_submission(test$ID, pred_test, "baseline_rf")

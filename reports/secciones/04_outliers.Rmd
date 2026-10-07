@@ -2,6 +2,156 @@
 
 ```{r outliers-setup, include = FALSE}
 source(here::here("reports", "comun.R"))  # para poder compilar la sección sola
+out_dat <- readRDS(here("data", "processed", "03_datos.rds"))
+out_res <- readRDS(here("data", "processed", "03_resultados.rds"))
+out_b   <- readRDS(here("data", "processed", "07_resultados.rds"))$resumen
+out_tr  <- out_dat |> filter(set == "train")
+out_uni <- out_res$univariante
 ```
 
-<!-- Detección univariante y multivariante, causa de cada outlier y tratamiento aplicado. -->
+La detección de valores atípicos (`src/03_outliers.R`) sigue la clase 4 (*Preprocessing II*) y el
+apartado 3 del laboratorio *Advanced Preprocessing*. Según la definición de Hawkins que se vio en
+clase, un *outlier* es una observación tan distinta del resto que hace sospechar que la ha generado
+**otro mecanismo**. Antes de tratarlo hay que averiguar su causa (informe técnico, fase IV): un error
+se corrige o se pasa a NA; un suceso raro pero real se mantiene y se documenta.
+
+Casi todas las variables son categóricas, así que el análisis se centra en las numéricas (noches,
+edad, tamaño del hogar y personas que viajan) y en el gasto. La satisfacción no se analiza porque es
+una escala acotada de 0 a 10.
+
+## Detección univariante
+
+Se aplicaron los criterios del laboratorio a cada variable por separado:
+
+- **Tukey (boxplot):** *outlier* leve fuera de [Q1 − 1,5·IQR, Q3 + 1,5·IQR] y extremo fuera de
+  [Q1 − 3·IQR, Q3 + 3·IQR].
+- **Hampel:** fuera de la mediana ± 3 MAD.
+- **z-score:** más de 3 desviaciones típicas de la media. Supone normalidad, así que con variables
+  tan asimétricas como el gasto marca demasiados valores.
+
+```{r outliers-univariante}
+out_uni |>
+  transmute(Variable = variable, `Límite leve` = num(lim_leve, 1),
+            `Leves (Tukey)` = paste0(num(tukey_leve, 0), " (", num(100 * tukey_leve / n, 1), " %)"),
+            `Extremos (Tukey)` = num(tukey_ext, 0), Hampel = num(hampel, 0),
+            `z-score` = num(z_score, 0)) |>
+  kable(caption = "Outliers univariantes por criterio (el gasto, solo en train)", align = "lrrrrr")
+```
+
+```{r outliers-boxplot, fig.cap = "Boxplots de las noches y del gasto (en rojo, los outliers leves)", fig.height = 3}
+bind_rows(
+  tibble(variable = "Noches", valor = out_dat$NPERNOC),
+  tibble(variable = "Gasto (€)", valor = out_tr$GASTOFI_TOTAL),
+  tibble(variable = "log(gasto)", valor = log(out_tr$GASTOFI_TOTAL))
+) |>
+  mutate(variable = fct_inorder(variable)) |>
+  ggplot(aes(x = "", y = valor)) +
+  geom_boxplot(fill = "skyblue", outlier.colour = "red", outlier.alpha = 0.4) +
+  facet_wrap(~ variable, scales = "free_y") +
+  labs(x = NULL, y = NULL) +
+  theme_minimal()
+```
+
+```{r outliers-cifras}
+out_np <- filter(out_uni, variable == "NPERNOC")
+out_g  <- filter(out_uni, variable == "GASTOFI_TOTAL")
+out_lg <- filter(out_uni, variable == "log(GASTOFI_TOTAL)")
+out_largas <- out_res$estancias_largas
+out_gpn <- out_res$gasto_noche
+```
+
+En `MIEMV_15MENOS` (menores que viajan) los tres criterios no tienen sentido: el 75 % de los viajes
+no lleva menores, así que el primer y el tercer cuartil valen 0 y cualquier viaje con niños queda
+marcado como atípico. Descontando ese caso, solo hay valores extremos relevantes en dos variables:
+
+- **Noches:** `r num(100 * out_np$tukey_leve / out_np$n, 1)` % de viajes con *outliers* leves y
+  `r out_np$tukey_ext` extremos (más de `r num(out_np$lim_ext, 0)` noches), con un máximo de `r max(out_dat$NPERNOC)` noches.
+- **Gasto:** `r num(100 * out_g$tukey_leve / out_g$n, 1)` % de leves y `r out_g$tukey_ext`
+  extremos. En escala logarítmica casi desaparecen (`r out_lg$tukey_leve` leves y
+  `r out_lg$tukey_ext` extremos), y el **test de Rosner** sobre el logaritmo, que detecta varios
+  outliers a la vez y supone normalidad, no identifica ninguno.
+
+**¿Son errores?** Se comprobó con la lógica del viaje:
+
+```{r outliers-noches}
+out_res$noches_por_tipo |>
+  transmute(`Tipo de viaje` = TIPOVIAJ, Viajes = num(n, 0), Mínimo = min,
+            Mediana = str_replace(as.character(mediana), "\\.", ","), Máximo = max) |>
+  kable(caption = "Noches según el tipo de viaje", align = "lrrrr")
+```
+
+- Las noches **cuadran siempre con el tipo de viaje**: los fines de semana tienen como mucho 3
+  noches, los puentes 4 y las vacaciones de verano al menos 5.
+- Las estancias de más de 60 noches son vacaciones de verano, visitas a familiares u otros viajes,
+  con un gasto mediano de solo
+  `r num(out_largas$gasto_por_noche[out_largas$larga], 0)` € por noche, frente a
+  `r num(out_largas$gasto_por_noche[!out_largas$larga], 0)` € en el resto: encaja con pasar el
+  verano en una segunda residencia.
+- El gasto por noche va de `r num(out_gpn[1], 1)` a `r num(out_gpn[3], 0)` €, y los gastos más altos
+  son viajes de varias semanas a América o Asia, en avión y hotel, a menudo con paquete turístico.
+
+Son, por tanto, **sucesos raros pero reales**.
+
+## Detección multivariante
+
+Como se vio en la clase 4, la detección univariante no implica la multivariante: un viaje puede ser
+normal en cada variable y raro en la combinación.
+
+- **Distancia de Mahalanobis** con el umbral χ²(0,99; p) de la clase 4, sobre las variables
+  numéricas (las noches en logaritmo, porque la distancia supone datos aproximadamente normales).
+  `MIEMV` se excluyó porque es la suma de otras dos y haría la matriz de covarianzas no invertible.
+  Detecta `r out_res$mahal$n` viajes, casi todos de **hogares numerosos** (5 o 6 miembros) que viajan
+  juntos: combinaciones poco frecuentes pero posibles.
+- **Isolation Forest** (laboratorio 3.2.8): aísla las observaciones con árboles aleatorios; las
+  anómalas necesitan menos cortes. Tiene la ventaja de admitir variables categóricas, así que se
+  aplicó a todos los predictores. Ningún viaje es claramente anómalo: en este método, las
+  puntuaciones cercanas a 1 indican una anomalía, y aquí la máxima es
+  `r num(out_res$iforest$cuantiles[["100%"]], 2)` (mediana `r num(out_res$iforest$cuantiles[["50%"]], 2)`). El 1 %
+  con más puntuación son perfiles poco habituales: el `r pct(out_res$iforest$pct_extranjero, 0)`
+  viaja al extranjero, el `r pct(out_res$iforest$pct_paquete, 0)` con paquete turístico, y su gasto
+  medio es de `r num(out_res$iforest$gasto_medio_top, 0)` €.
+- **LOF** (*Local Outlier Factor*) **no se aplicó**: compara la densidad de cada punto con la de sus
+  vecinos, y con viajes exactamente repetidos (sección 3) la distancia a los vecinos es 0 y la
+  densidad, infinita.
+
+## Gasto inusual según las características del viaje
+
+Un gasto de 3.000 € no es raro en tres semanas en Asia, pero sí en una noche en casa de un familiar.
+Para detectar estos casos se ajustó una regresión lineal del logaritmo del gasto con las variables
+principales (noches, personas, destino, alojamiento, transporte, motivo y partidas de gasto) y se
+analizaron sus residuos estandarizados y la distancia de Cook (laboratorio 3.2.4 y 3.2.5; es la idea
+del método ALSO de la clase 4).
+
+El modelo explica el `r pct(out_res$residuos$r2, 0)` de la variabilidad del logaritmo del gasto.
+Hay `r out_res$residuos$n_r3` viajes con un residuo mayor que 3 en valor absoluto, pero
+`r if (out_res$residuos$n_cook1 == 0) "ninguno" else out_res$residuos$n_cook1` con una distancia
+de Cook mayor que 1, es decir, ningún viaje tiene una influencia excesiva en el ajuste. Los casos
+más extremos son gastos muy bajos en viajes de trabajo de una noche sin pagar alojamiento, o gastos
+altos en estancias en casa de familiares: inusuales, pero posibles.
+
+## Decisión
+
+```{r outliers-decision}
+out_res$decision |>
+  transmute(Método = metodo, Detectados = detectados, Causa = causa, Acción = accion) |>
+  kable(caption = "Resumen de la detección y decisión", align = "lrll")
+```
+
+**No se encontró ningún error, así que no se modifica ni se elimina ningún valor.** Todos los
+*outliers* son sucesos raros pero reales.
+
+Queda por decidir cómo tratar en el modelo los **gastos extremos**, que pesan mucho en el RMSE. La
+clase 4 propone cuatro opciones, que se compararán con validación cruzada en la fase de modelos.
+Para ello, el script guarda por cada viaje los indicadores de cada método y un peso
+(`03_outliers.rds`):
+
+| Opción (clase 4) | Cómo se aplicaría | Estado |
+|---|---|---|
+| 1. Eliminar | Quitar de train los gastos extremos (nunca de test) | Pendiente |
+| 2. Ponderar | Pesos de Huber: peso = mín(1; 3 / \|residuo\|), entre `r num(out_res$residuos$peso_min, 2)` y 1 | Pendiente |
+| 3. Estimación robusta | Modelar el logaritmo del gasto | Probada: **empeora** el RMSE (`r num(out_b$rmse_cv[str_detect(out_b$modelo, "log")], 1)` € frente a `r num(out_b$rmse_cv[str_detect(out_b$modelo, "^Random Forest \\(euros")], 1)` €; sección 7) |
+| 4. Declararlos NA | Solo para errores | No aplica: no hay errores |
+
+Los indicadores que usan el gasto (outliers del gasto, residuos y pesos) **no pueden usarse como
+predictores**, porque sería usar la variable objetivo para predecirla. Por eso se guardan en un
+fichero aparte.

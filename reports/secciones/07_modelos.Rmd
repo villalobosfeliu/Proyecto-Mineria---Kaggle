@@ -2,6 +2,87 @@
 
 ```{r modelos-setup, include = FALSE}
 source(here::here("reports", "comun.R"))  # para poder compilar la sección sola
+mod_dat   <- readRDS(here("data", "processed", "02_datos.rds"))
+mod_folds <- readRDS(here("data", "processed", "folds.rds"))
+mod_res   <- readRDS(here("data", "processed", "07_resultados.rds"))
+mod_b     <- mod_res$resumen
+mod_rmse  <- function(patron) mod_b$rmse_cv[str_detect(mod_b$modelo, patron)]
 ```
 
-<!-- Estrategia de validación, modelos probados, ajuste de hiperparámetros y comparación de RMSE. -->
+## Estrategia de validación
+
+El test no tiene la variable objetivo, así que para estimar cómo predice un modelo viajes que no ha
+visto se simula el test con los datos de train mediante **validación cruzada con 5 *folds***
+(`src/06_validacion.R`). Es lo que la clase 3 llama obtener una estimación honesta del error de
+predicción. En cada una de las 5 vueltas, el modelo se entrena con cuatro *folds* y se evalúa en el
+quinto, de modo que cada viaje se predice una vez con un modelo que no lo ha visto. El RMSE de
+validación cruzada se calcula con todas esas predicciones.
+
+Dos decisiones de diseño:
+
+- **Folds por grupos.** Todas las copias de un mismo viaje (`grupo_dup`, sección 3) van siempre al
+  mismo *fold*, para que el modelo no se evalúe sobre viajes que ya ha visto.
+- **Folds fijos y comunes.** Se crean una sola vez con una semilla fija y se guardan por
+  identificador de viaje. Todas las fases usan los mismos, así que una diferencia de RMSE entre dos
+  alternativas se debe a la alternativa y no al reparto de los *folds*. Lo mismo ocurre con el
+  modelo: todas las fases comparan sus opciones con el mismo modelo de referencia.
+
+```{r modelos-folds}
+mod_dat |>
+  filter(set == "train") |>
+  inner_join(mod_folds, by = "ID") |>
+  group_by(Fold = fold) |>
+  summarise(Viajes = num(n(), 0), `Gasto medio (€)` = num(mean(GASTOFI_TOTAL), 0),
+            `Gasto mediano (€)` = num(median(GASTOFI_TOTAL), 0),
+            `Percentil 95 (€)` = num(quantile(GASTOFI_TOTAL, 0.95), 0)) |>
+  kable(caption = "Folds de validación cruzada: tamaño y distribución del gasto", align = "rrrrr")
+```
+
+Los cinco *folds* tienen un tamaño y una distribución del gasto muy parecidos.
+
+## Modelo de referencia (baseline)
+
+Un *baseline* es un modelo sencillo y razonable, sin optimizar (`src/07_baseline.R`). Sirve para
+tener una primera puntuación, comprobar que todo el proceso funciona (formato del fichero de envío,
+identificadores) y, sobre todo, como **vara de medir**: cada decisión del preprocesado y cada modelo
+posterior se comparan con él.
+
+Se eligió un ***random forest*** de 500 árboles con los parámetros por defecto, porque admite
+variables categóricas y numéricas, capta relaciones no lineales e interacciones y apenas necesita
+ajuste. Se comparó con el **modelo nulo**, que predice siempre el gasto medio:
+
+```{r modelos-baseline}
+mod_b |>
+  transmute(Modelo = modelo, `RMSE CV (€)` = num(rmse_cv, 2),
+            `Desviación entre folds` = num(sd_folds, 1),
+            `Mejora sobre el nulo` = pct(1 - rmse_cv / mod_rmse("^Nulo"))) |>
+  kable(caption = "Modelo nulo y modelo de referencia (validación cruzada con 5 folds)",
+        align = "lrrr")
+```
+
+- El *random forest* reduce el error un `r pct(1 - mod_rmse("^Random Forest \\(euros") / mod_rmse("^Nulo"))`
+  respecto a predecir la media: de `r num(mod_rmse("^Nulo"), 0)` a
+  `r num(mod_rmse("^Random Forest \\(euros"), 2)` €. Esta es la cifra de referencia que hay que
+  mejorar.
+- **Modelar el logaritmo del gasto empeora el RMSE** (`r num(mod_rmse("log"), 2)` €), aunque el
+  logaritmo haga la distribución casi simétrica. Al deshacer la transformación se aplicó la corrección
+  de Duan (*smearing*), porque exp(predicción) estima la mediana y no la media. Aun así, el logaritmo
+  reduce el error relativo y la métrica mide euros, de modo que fallar en los viajes caros pesa más.
+- Con *folds* aleatorios por fila, sin respetar los duplicados, el RMSE sale
+  `r num(mod_rmse("^Random Forest \\(euros") - mod_rmse("sin agrupar"), 1)` € más bajo: la parte
+  optimista que evitan los *folds* por grupos.
+
+```{r modelos-importancia, fig.cap = "Las 15 variables más importantes del modelo de referencia (reducción de impureza)", fig.height = 4}
+mod_res$importancia |>
+  slice_max(importancia, n = 15) |>
+  ggplot(aes(importancia, fct_reorder(variable, importancia))) +
+  geom_col(fill = "steelblue") +
+  labs(x = "Importancia (reducción de impureza)", y = NULL) +
+  theme_minimal()
+```
+
+Las variables que más usa el *random forest* coinciden con las del análisis exploratorio: las
+noches, el destino (país, provincia y comunidad), el tipo de viaje, el transporte y el alojamiento.
+
+<!-- Pendiente: RMSE público del primer envío a Kaggle (ver submissions/registro.md). -->
+<!-- Pendiente: comparación de modelos (fase 3) y elección de los envíos finales. -->

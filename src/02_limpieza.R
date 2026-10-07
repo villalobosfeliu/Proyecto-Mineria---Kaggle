@@ -73,10 +73,11 @@ ccaa_ine <- c(
 datos <- datos |> mutate(CCAA_RESIDENCIA = unname(ccaa_ine[CCAA_RESIDENCIA]))
 stopifnot(!anyNA(datos$CCAA_RESIDENCIA))
 
-datos |>
+comprobacion_ccaa <- datos |>
   count(CCAA_RESIDENCIA, CCAADEST) |>
   slice_max(n, n = 1, by = CCAA_RESIDENCIA) |>
   mutate(coincide = CCAA_RESIDENCIA == CCAADEST)
+comprobacion_ccaa
 
 # 4. Códigos de valor perdido que no son NA ------------------------------------
 # - "No procede" (ANT_TRANSP, ANT_ALOJA, ANT_PAQ): la pregunta no aplica ->
@@ -289,3 +290,16 @@ sum(is.na(datos$GRADO_SATISF) & datos$GRADO_SATISF_APLICA == "Sí")  # 147
 
 # 11. Guardar ------------------------------------------------------------------
 saveRDS(datos, here("data", "processed", "02_datos.rds"))
+
+# Resultados para el informe (reports/secciones/03_limpieza.Rmd)
+saveRDS(
+  list(
+    validacion = summary(validacion) |> select(name, items, passes, fails, nNA),
+    na = tibble(variable = names(na_antes), na_antes = na_antes) |>
+      left_join(tibble(variable = names(na_despues), na_despues = na_despues),
+                by = "variable"),
+    ccaa = comprobacion_ccaa,
+    grupos_dup = datos |> count(grupo_dup, name = "filas") |> count(filas, name = "grupos")
+  ),
+  here("data", "processed", "02_resultados.rds")
+)
