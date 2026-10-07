@@ -95,7 +95,7 @@ rf_baseline <- function(entreno, nuevos) {
   vars <- predictores(entreno)
   m <- ranger::ranger(x = entreno[vars], y = entreno$GASTOFI_TOTAL,
                       num.trees = 500, respect.unordered.factors = "order",
-                      seed = SEMILLA, num.threads = HILOS)
+                      seed = SEMILLA, num.threads = HILOS, verbose = FALSE)
   predict(m, nuevos[vars], num.threads = HILOS)$predictions
 }
 

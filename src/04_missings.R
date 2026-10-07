@@ -17,7 +17,8 @@
 #      después y efecto en el RMSE de validación cruzada.
 #   5. Decisión y guardado.
 #
-# Tiempo de ejecución: unos minutos (cada método se ejecuta dos veces).
+# Tiempo de ejecución: unos 7 minutos (cada método se ejecuta dos veces: con los
+# datos enmascarados y con los reales; missForest y MICE son los más lentos).
 # ==============================================================================
 
 source(here::here("src", "00_funciones.R"))
@@ -91,6 +92,7 @@ datos_little <- X |>
             ACTI_CIUDADES  = as.numeric(ACTI_CIUDADES == "Sí"),
             FIDELIDAD_DEST = as.numeric(FIDELIDAD_DEST == "Sí"))
 mcar_test(datos_little)
+# p = 0,0004 < 0,05 -> se rechaza que los NA sean MCAR.
 
 # b) ¿De qué depende que falte? (lab 4.3.1, "explorar las relaciones de NA")
 #    Depende del motivo del viaje (variable observada) -> compatible con MAR.
@@ -99,6 +101,7 @@ X |>
   group_by(MOTIV) |>
   summarise(n = n(), pct_na = round(100 * mean(falta_acti), 1)) |>
   arrange(desc(pct_na))
+# Del 0 % (compras, gastronomía, termal...) al 15 % (otros motivos profesionales).
 
 # c) ¿Gastan distinto los viajes con NA? (matriz sombra, lab 4.3.1)
 #    Sí: gastan bastante menos. Que falte la información ya dice algo del viaje,
@@ -181,18 +184,27 @@ imputar_missforest <- function(X) {
 }
 
 # M5. MICE (clase 3, método 2; lab 4.7): ecuaciones encadenadas con "predictive
-#     mean matching" (pmm), m = 5 imputaciones. Diferencias con el lab:
+#     mean matching" (pmm, como en el lab), m = 5 imputaciones. Ajustes:
 #     - el lab quita las variables categóricas; aquí casi todo es categórico, así
-#       que se mantienen (mice >= 3.16 aplica pmm también a factores);
-#     - con 90 variables se limitan los predictores de cada ecuación a los más
-#       relacionados con quickpred(), si no sería lentísimo;
+#       que se mantienen y se imputan también con pmm (mice >= 3.16 lo admite).
+#       Con la regresión multinomial por defecto (polyreg) tardaba 9 minutos;
+#       con pmm, unos 90 segundos;
+#     - los predictores de cada ecuación se limitan a los más relacionados
+#       (quickpred) y sin factores de más de 10 niveles (PROVDEST, MOTIV...),
+#       que multiplican el tamaño de los modelos. GRADO_SATISF no se usa como
+#       predictor porque el 37 % de sus NA son estructurales;
 #     - para obtener UN solo conjunto de datos se combinan las 5 imputaciones:
 #       moda (categóricas) o media (numéricas).
 imputar_mice <- function(X, m = 5) {
   X <- as.data.frame(X)
+  niveles <- map_int(X, \(x) if (is.factor(x)) nlevels(x) else 1L)
   pm <- quickpred(X, mincor = 0.1)
-  imp <- mice(X, m = m, maxit = 5, predictorMatrix = pm, seed = SEMILLA,
-              printFlag = FALSE)
+  pm[, niveles > 10] <- 0
+  pm[, "GRADO_SATISF"] <- 0
+  metodo <- make.method(X)
+  metodo[metodo != ""] <- "pmm"
+  imp <- mice(X, m = m, maxit = 5, method = metodo, predictorMatrix = pm,
+              seed = SEMILLA, printFlag = FALSE)
   for (v in names(imp$imp)) {
     valores <- imp$imp[[v]]
     if (nrow(valores) == 0) next
@@ -215,8 +227,16 @@ metodos <- list(
 # No sabemos el valor real de los NA, así que se "esconden" valores conocidos
 # con el mismo patrón que los NA reales (234 viajes sin actividades, 147 de
 # ellos también sin valoración), se imputan y se compara con la verdad:
-#   - ACTI_* y FIDELIDAD_DEST: % de valores mal imputados (PFC).
+#   - ACTI_* y FIDELIDAD_DEST: % de valores mal imputados (PFC, como missForest)
+#     y ERROR EQUILIBRADO. Las actividades son casi siempre "No": poner siempre
+#     "No" (la moda) acierta muchísimo pero no recupera ningún "Sí", igual que
+#     imputar con la media reduce artificialmente la varianza (clase 3). El
+#     error equilibrado da el mismo peso a los "Sí" y a los "No": la moda saca
+#     0,5, como tirar una moneda.
 #   - GRADO_SATISF: RMSE en la escala 0-10.
+error_equilibrado <- function(verdad, imputado) {
+  1 - (mean(imputado[verdad == "Sí"] == "Sí") + mean(imputado[verdad == "No"] == "No")) / 2
+}
 set.seed(SEMILLA)
 candidatas <- which(rowSums(na_reales) == 0 & !estructural)
 enmascaradas <- sample(candidatas, sum(falta_acti))
@@ -229,38 +249,60 @@ X_mask[con_valoracion, c("GRADO_SATISF", "FIDELIDAD_DEST")] <- NA
 
 precision <- map(names(metodos), \(nombre) {
   Xi <- metodos[[nombre]](X_mask)
-  verdad_acti <- as.matrix(X[enmascaradas, vars_acti])
-  imput_acti  <- as.matrix(Xi[enmascaradas, vars_acti])
+  verdad_acti <- as.character(as.matrix(X[enmascaradas, vars_acti]))
+  imput_acti  <- as.character(as.matrix(Xi[enmascaradas, vars_acti]))
+  verdad_fid  <- as.character(X$FIDELIDAD_DEST[con_valoracion])
+  imput_fid   <- as.character(Xi$FIDELIDAD_DEST[con_valoracion])
   tibble(
-    metodo         = nombre,
-    error_acti     = mean(verdad_acti != imput_acti),
-    error_fidelid  = mean(X$FIDELIDAD_DEST[con_valoracion] != Xi$FIDELIDAD_DEST[con_valoracion]),
-    rmse_satisf    = rmse(X$GRADO_SATISF[con_valoracion], Xi$GRADO_SATISF[con_valoracion])
+    metodo           = nombre,
+    error_acti       = mean(verdad_acti != imput_acti),
+    error_eq_acti    = error_equilibrado(verdad_acti, imput_acti),
+    acierto_si_acti  = mean(imput_acti[verdad_acti == "Sí"] == "Sí"),
+    error_eq_fidelid = error_equilibrado(verdad_fid, imput_fid),
+    rmse_satisf      = rmse(X$GRADO_SATISF[con_valoracion], Xi$GRADO_SATISF[con_valoracion])
   )
 }) |>
   list_rbind()
 precision
+# - missForest es el mejor en todo: error en actividades del 7,4 % (error
+#   equilibrado 0,32), valoración (0,34) y satisfacción (RMSE 1,22 sobre 10).
+# - kNN queda muy cerca en actividades; MIMMI y MICE, bastante peor.
+# - La moda acierta el 90 % de las actividades... pero no recupera ningún "Sí"
+#   (error equilibrado 0,5): por eso no se usa el % de aciertos como criterio.
 
 # 4.2 Imputación de los NA reales con cada método
 imputados <- map(metodos, \(f) restaurar_estructurales(f(X)))
 stopifnot(all(map_lgl(imputados, \(Xi) sum(is.na(Xi)) == sum(estructural))))
 
 # 4.3 Distribuciones antes / después (clase 3, actividad 2 "comparison before vs
-# after"): ¿se parecen los valores imputados a los observados?
-map(names(imputados), \(nombre) {
+# after"): ¿se parecen los valores imputados a los observados? Y coherencia:
+# imputar "No aplica" en una pregunta que sí aplica a ese viaje es imposible.
+# Referencia: viajes con actividades observadas del mismo tipo (que no son
+# desplazamientos al trabajo ni tratamientos de salud).
+aplican <- !falta_acti & X$ACTI_PLAYA != "No aplica"
+distribucion <- map(names(imputados), \(nombre) {
   Xi <- imputados[[nombre]]
+  acti_imp <- as.character(as.matrix(Xi[falta_acti, vars_acti]))
   tibble(
-    metodo            = nombre,
-    pct_playa_imput   = round(100 * mean(Xi$ACTI_PLAYA[falta_acti] == "Sí"), 1),
-    pct_familia_imput = round(100 * mean(Xi$ACTI_FAMILIA[falta_acti] == "Sí"), 1),
-    satisf_media_imp  = round(mean(Xi$GRADO_SATISF[is.na(X$GRADO_SATISF) & !estructural]), 2)
+    metodo           = nombre,
+    pct_si_acti      = round(100 * mean(acti_imp == "Sí"), 1),
+    imposibles       = sum(acti_imp == "No aplica") +
+                       sum(Xi$FIDELIDAD_DEST[is.na(X$FIDELIDAD_DEST)] == "No aplica"),
+    satisf_media_imp = round(mean(Xi$GRADO_SATISF[is.na(X$GRADO_SATISF) & !estructural]), 2)
   )
 }) |>
   list_rbind() |>
-  add_row(metodo = "Observados (referencia)",
-          pct_playa_imput = round(100 * mean(X$ACTI_PLAYA[!falta_acti] == "Sí"), 1),
-          pct_familia_imput = round(100 * mean(X$ACTI_FAMILIA[!falta_acti] == "Sí"), 1),
+  add_row(metodo           = "Observados (referencia)",
+          pct_si_acti      = round(100 * mean(as.matrix(X[aplican, vars_acti]) == "Sí"), 1),
+          imposibles       = 0L,
           satisf_media_imp = round(mean(X$GRADO_SATISF, na.rm = TRUE), 2))
+distribucion
+# - Solo missForest y la moda no imputan nada imposible; MIMMI imputa 85
+#   "No aplica" en preguntas que sí aplicaban (el cluster está dominado por
+#   viajes de trabajo o salud), kNN 13 y MICE 12.
+# - Los métodos imputan menos "Sí" (4-9 %) que en los observados (10 %). Puede
+#   ser correcto: los viajes sin actividades gastan menos y probablemente
+#   hicieron menos actividades.
 
 # 4.4 Efecto en el modelo: RMSE de CV con el baseline (rf_baseline) para cada
 # imputación. Con solo un 3,4 % de viajes afectados, las diferencias serán
@@ -276,28 +318,39 @@ cv_metodos <- c(
                                            rf_baseline, "M0 NA como categoría")),
   imap(imputados, \(Xi, nombre) evaluar_cv(con_imputacion(Xi), rf_baseline, nombre))
 )
+# Todos entre 223,7 y 224,3: diferencias muy por debajo de la variabilidad
+# entre folds (sd ~ 24). Con solo el 3,4 % de viajes afectados, el método de
+# imputación no cambia la capacidad predictiva; se elige por su calidad.
 
 # 5. Decisión ---------------------------------------------------------------------
 resumen <- precision |>
+  left_join(distribucion |> select(metodo, pct_si_acti, imposibles), by = "metodo") |>
   left_join(tibble(metodo = names(cv_metodos),
                    rmse_cv = map_dbl(cv_metodos, "rmse")), by = "metodo") |>
-  arrange(error_acti)
+  arrange(error_eq_acti)
 resumen
 
-# Se elige el método con menor error al imputar las actividades (la mayoría de
-# los NA). Además se añade el indicador NA_ACTIVIDADES ("faltaban las
-# actividades"), porque esos viajes gastan menos (apartado 2.4) y el modelo
-# puede aprovecharlo. No usa el gasto, así que es un predictor legítimo.
+# Criterio: menor ERROR EQUILIBRADO al imputar las actividades, que son la gran
+# mayoría de los NA (234 viajes x 26 variables). El resto de columnas sirven
+# para comprobar que el elegido también es razonable en la valoración, la
+# distribución, la coherencia y el RMSE de CV.
 mejor <- resumen$metodo[1]
-mejor
+mejor  # missForest
 
 datos_final <- datos
 datos_final[names(X)] <- imputados[[mejor]]
-datos_final <- datos_final |>
-  mutate(NA_ACTIVIDADES = factor(if_else(falta_acti, "Sí", "No")))
 
-cv_final <- evaluar_cv(preparar_minimo(datos_final) |> filter(set == "train"),
-                       rf_baseline, paste(mejor, "+ indicador"))
+# ¿Añadir un indicador NA_ACTIVIDADES ("faltaban las actividades")? La clase 3
+# propone crear variables que describan la ausencia, y esos viajes gastan
+# menos (apartado 2.4). No usa el gasto, así que sería un predictor legítimo.
+# Regla del equipo: un cambio solo se queda si baja el RMSE de CV.
+con_indicador <- datos_final |>
+  mutate(NA_ACTIVIDADES = factor(if_else(falta_acti, "Sí", "No")))
+cv_indicador <- evaluar_cv(preparar_minimo(con_indicador) |> filter(set == "train"),
+                           rf_baseline, paste(mejor, "+ indicador"))
+if (cv_indicador$rmse < cv_metodos[[mejor]]$rmse) datos_final <- con_indicador
+# Resultado: no mejora (224,2 frente a 224,0), así que no se añade. Se puede
+# volver a probar con el modelo final en la fase de modelos.
 
 # Comprobación: los únicos NA que quedan son los estructurales de GRADO_SATISF
 stopifnot(sum(is.na(datos_final |> select(-GASTOFI_TOTAL))) == sum(estructural))
