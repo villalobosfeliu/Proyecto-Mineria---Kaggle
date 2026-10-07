@@ -28,3 +28,6 @@ reports/*.tex
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Gráficos que R guarda al ejecutar scripts fuera de RStudio
+Rplots.pdf

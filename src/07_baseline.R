@@ -39,7 +39,7 @@ ajustar_rf <- function(entreno, en_log = FALSE, importance = "none") {
   if (en_log) y <- log(y)
   m <- ranger(x = entreno[vars], y = y, num.trees = 500,
               respect.unordered.factors = "order", importance = importance,
-              seed = SEMILLA, num.threads = HILOS)
+              seed = SEMILLA, num.threads = HILOS, verbose = FALSE)
   # Al deshacer el logaritmo, exp(predicción) estima la MEDIANA del gasto, no la
   # media, y se queda corta. El "smearing" de Duan lo corrige multiplicando por
   # la media de exp(residuos). Se usan los residuos OOB (calculados con árboles
@@ -54,7 +54,9 @@ predecir_rf <- function(m, nuevos) {
   if (m$en_log) exp(p) * m$correccion else p
 }
 
-rf_euros <- function(entreno, nuevos) predecir_rf(ajustar_rf(entreno), nuevos)
+# rf_euros es exactamente rf_baseline() de 00_funciones.R, que usan las demás
+# fases para evaluar sus cambios.
+rf_euros <- rf_baseline
 rf_log   <- function(entreno, nuevos) predecir_rf(ajustar_rf(entreno, en_log = TRUE), nuevos)
 
 # 2.1 Gasto en euros

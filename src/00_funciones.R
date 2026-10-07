@@ -13,6 +13,8 @@
 #   - preparar_minimo()       tratamiento mínimo de NA para modelos que no los admiten
 #   - leer_folds()            folds fijos de validación cruzada (06_validacion.R)
 #   - evaluar_cv()            RMSE de validación cruzada de cualquier modelo
+#   - rf_baseline()           el modelo de referencia (07_baseline.R), para que
+#                             todas las fases evalúen sus cambios con el mismo
 #   - escribir_submission()   fichero CSV con el formato exacto de Kaggle
 # ==============================================================================
 
@@ -82,6 +84,19 @@ evaluar_cv <- function(datos_train, ajustar_predecir, nombre = "modelo",
               nombre, resultado$rmse, resultado$rmse_sd,
               paste(round(por_fold$rmse), collapse = ", ")))
   invisible(resultado)
+}
+
+# Modelo de referencia (baseline) ------------------------------------------------
+# Random Forest con 500 árboles y parámetros por defecto (ver 07_baseline.R).
+# Cada fase (outliers, imputación, variables nuevas) compara sus alternativas
+# con este mismo modelo: evaluar_cv(train, rf_baseline, "nombre").
+# Requiere datos sin NA (usar antes preparar_minimo()).
+rf_baseline <- function(entreno, nuevos) {
+  vars <- predictores(entreno)
+  m <- ranger::ranger(x = entreno[vars], y = entreno$GASTOFI_TOTAL,
+                      num.trees = 500, respect.unordered.factors = "order",
+                      seed = SEMILLA, num.threads = HILOS, verbose = FALSE)
+  predict(m, nuevos[vars], num.threads = HILOS)$predictions
 }
 
 # Fichero para Kaggle ------------------------------------------------------------

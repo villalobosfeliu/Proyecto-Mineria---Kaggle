@@ -65,7 +65,8 @@ evaluar_cv(train, mi_modelo, "nombre del modelo")
 ```
 
 Referencias actuales (RMSE de CV): modelo nulo (media) **558.07** · baseline Random Forest
-(`src/07_baseline.R`) **223.25**. Un cambio solo se queda si baja el RMSE del baseline.
+(`rf_baseline()`, `src/07_baseline.R`) **223.69**. Un cambio solo se queda si baja el RMSE del
+baseline. (El primer envío, del 06/10, se hizo con una versión anterior de la limpieza: 223.25.)
 
 ## Normas del equipo
 
