@@ -180,6 +180,7 @@ imputar_missforest <- function(X) {
   set.seed(SEMILLA)
   mf <- missForest(as.data.frame(X), ntree = 100, maxiter = 5)
   print(mf$OOBerror)  # NRMSE (numéricas) y PFC (categóricas), error estimado
+  oob_missforest <<- mf$OOBerror  # se guarda para el informe (la última llamada)
   as_tibble(mf$ximp)
 }
 
@@ -357,3 +358,19 @@ stopifnot(sum(is.na(datos_final |> select(-GASTOFI_TOTAL))) == sum(estructural))
 
 # 6. Guardar ------------------------------------------------------------------
 saveRDS(datos_final, here("data", "processed", "04_datos.rds"))
+
+# Resultados para el informe (reports/secciones/05_missings.Rmd), para no tener
+# que repetir las imputaciones (varios minutos) cada vez que se compila.
+saveRDS(
+  list(
+    little       = mcar_test(datos_little),
+    precision    = precision,
+    distribucion = distribucion,
+    cv           = tibble(metodo = c(names(cv_metodos), cv_indicador$nombre),
+                          rmse_cv = c(map_dbl(cv_metodos, "rmse"), cv_indicador$rmse),
+                          sd_folds = c(map_dbl(cv_metodos, "rmse_sd"), cv_indicador$rmse_sd)),
+    mejor        = mejor,
+    oob_missforest = oob_missforest
+  ),
+  here("data", "processed", "04_resultados.rds")
+)
