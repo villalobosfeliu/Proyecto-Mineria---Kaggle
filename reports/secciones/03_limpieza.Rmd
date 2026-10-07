@@ -1,3 +1,7 @@
 # Limpieza de datos
 
+```{r limpieza-setup, include = FALSE}
+source(here::here("reports", "comun.R"))  # para poder compilar la sección sola
+```
+
 <!-- Tipos, duplicados, normalización de categorías, códigos de valor perdido y reglas de negocio. -->

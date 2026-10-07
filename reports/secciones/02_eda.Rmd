@@ -1,6 +1,7 @@
 # Análisis exploratorio
 
-```{r eda-setup}
+```{r eda-setup, include = FALSE}
+source(here::here("reports", "comun.R"))  # para poder compilar la sección sola
 eda_dat <- readRDS(here("data", "processed", "04_datos.rds"))
 eda_tr  <- eda_dat |> filter(set == "train") |> mutate(log_gasto = log(GASTOFI_TOTAL))
 eda_vars <- predictores(eda_dat)

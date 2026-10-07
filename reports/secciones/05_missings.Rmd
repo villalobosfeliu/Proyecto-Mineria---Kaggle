@@ -1,6 +1,7 @@
 # Valores perdidos
 
-```{r missings-setup}
+```{r missings-setup, include = FALSE}
+source(here::here("reports", "comun.R"))  # para poder compilar la sección sola
 library(VIM)
 library(naniar)
 

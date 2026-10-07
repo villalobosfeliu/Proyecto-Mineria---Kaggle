@@ -1,3 +1,7 @@
 # Modelos y validación
 
+```{r modelos-setup, include = FALSE}
+source(here::here("reports", "comun.R"))  # para poder compilar la sección sola
+```
+
 <!-- Estrategia de validación, modelos probados, ajuste de hiperparámetros y comparación de RMSE. -->

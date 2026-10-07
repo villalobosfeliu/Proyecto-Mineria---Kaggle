@@ -14,7 +14,8 @@ src/                 pipeline reproducible, un script por paso:
                        01_carga.R, 02_limpieza.R, 03_outliers.R, 04_missings.R, 05_features.R, ...
 notebooks/           pruebas y exploración libre de cada uno
 reports/informe.Rmd  documento final; solo incluye las secciones de reports/secciones/
-reports/secciones/   un .Rmd por sección (cada persona edita el suyo)
+reports/secciones/   un .Rmd por sección (cada persona edita el suyo; se puede compilar sola)
+reports/comun.R      configuración común que carga cada sección (paquetes, formato de números)
 submissions/         CSV enviados a Kaggle + registro.md
 ```
 

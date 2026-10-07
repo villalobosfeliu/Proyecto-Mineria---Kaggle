@@ -1,3 +1,7 @@
 # Transformación, creación y selección de variables
 
+```{r features-setup, include = FALSE}
+source(here::here("reports", "comun.R"))  # para poder compilar la sección sola
+```
+
 <!-- Transformaciones, nuevas variables y selección (filtros, wrappers, embedded). -->

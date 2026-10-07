@@ -1,3 +1,7 @@
 # Valores atípicos
 
+```{r outliers-setup, include = FALSE}
+source(here::here("reports", "comun.R"))  # para poder compilar la sección sola
+```
+
 <!-- Detección univariante y multivariante, causa de cada outlier y tratamiento aplicado. -->
