@@ -14,7 +14,8 @@ src/                 pipeline reproducible, un script por paso:
                        01_carga.R, 02_limpieza.R, 03_outliers.R, 04_missings.R, 05_features.R, ...
 notebooks/           pruebas y exploración libre de cada uno
 reports/informe.Rmd  documento final; solo incluye las secciones de reports/secciones/
-reports/secciones/   un .Rmd por sección (cada persona edita el suyo)
+reports/secciones/   un .Rmd por sección (cada persona edita el suyo; se puede compilar sola)
+reports/comun.R      configuración común que carga cada sección (paquetes, formato de números)
 submissions/         CSV enviados a Kaggle + registro.md
 ```
 
@@ -65,7 +66,7 @@ evaluar_cv(train, mi_modelo, "nombre del modelo")
 ```
 
 Referencias actuales (RMSE de CV): modelo nulo (media) **558.07** · baseline Random Forest
-(`rf_baseline()`, `src/07_baseline.R`) **223.69**. Un cambio solo se queda si baja el RMSE del
+(`rf_baseline()`, `src/07_baseline.R`) **222.77**. Un cambio solo se queda si baja el RMSE del
 baseline. (El primer envío, del 06/10, se hizo con una versión anterior de la limpieza: 223.25.)
 
 ## Normas del equipo

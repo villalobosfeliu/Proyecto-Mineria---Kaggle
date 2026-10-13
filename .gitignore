@@ -20,7 +20,9 @@ kaggle.json
 *_cache/
 *_files/
 reports/*.html
+reports/secciones/*.html
 reports/*.pdf
+reports/secciones/*.pdf
 reports/*.tex
 *.log
 

@@ -71,12 +71,13 @@ outliers_univariante <- function(x, variable) {
   )
 }
 
-bind_rows(
+tabla_univariante <- bind_rows(
   map(var_num, \(v) outliers_univariante(datos[[v]], v)),
   outliers_univariante(train$GASTOFI_TOTAL, "GASTOFI_TOTAL"),
   outliers_univariante(log(train$GASTOFI_TOTAL), "log(GASTOFI_TOTAL)")
 ) |>
   mutate(pct_tukey_leve = round(100 * tukey_leve / n, 1))
+tabla_univariante
 # - NPERNOC: 8,5 % de outliers leves y 3 % extremos (más de 30 noches).
 # - GASTOFI_TOTAL: 5,4 % leves y 2 % extremos; en escala logarítmica casi
 #   desaparecen (3 leves, 0 extremos).
@@ -98,15 +99,17 @@ bind_rows(
 # <= 4, vacaciones de verano >= 5. Las estancias largas son vacaciones de verano,
 # visitas a familiares u "otros viajes" (p. ej. pasar el verano en una segunda
 # residencia), con muy poco gasto por noche.
-datos |>
+noches_por_tipo <- datos |>
   group_by(TIPOVIAJ) |>
   summarise(n = n(), min = min(NPERNOC), mediana = median(NPERNOC),
             max = max(NPERNOC))
+noches_por_tipo
 
-train |>
+estancias_largas <- train |>
   mutate(larga = NPERNOC > 60) |>
   group_by(larga) |>
   summarise(n = n(), gasto_por_noche = median(GASTOFI_TOTAL / NPERNOC))
+estancias_largas
 
 # Gasto por noche: de 4,7 a 768 euros. Los gastos más altos son viajes largos al
 # extranjero, en avión y hotel (a menudo con paquete): caros, pero reales.
@@ -183,10 +186,11 @@ tibble(score = pred_iso$anomaly_score) |>
        x = "Puntuación", y = "Frecuencia") +
   theme_minimal()
 
-# Perfil del 1 % más anómalo: sobre todo viajes del bloque con respuestas
-# perdidas (PAQUETE = NA) y viajes al extranjero o con paquete. Gastan el doble
+# Perfil del 1 % más anómalo: casi la mitad son viajes al extranjero, unos 4 de
+# cada 10 con paquete turístico y 3 de cada 10 de trabajo. Gastan casi el triple
 # que la media, pero son perfiles poco frecuentes, no errores.
 top_iso <- datos |> filter(pred_iso$anomaly_score >= corte_iso)
+top_iso |> count(TIPOVIAJ, sort = TRUE)
 top_iso |> count(PAISDEST)
 top_iso |> count(PAQUETE)
 mean(top_iso$GASTOFI_TOTAL, na.rm = TRUE)
@@ -216,11 +220,12 @@ stopifnot(length(residuos) == nrow(train))  # ninguna fila descartada por NA
 sum(abs(residuos) > 3)  # 53 viajes con residuo grande
 sum(cook > 1)           # 0: ningún viaje influye demasiado (criterio del lab)
 
-train |>
+residuos_extremos <- train |>
   mutate(residuo = residuos) |>
   filter(abs(residuo) > 4) |>
   select(residuo, GASTOFI_TOTAL, NPERNOC, MIEMV, ALOJAPRIN, MOTIV) |>
   arrange(residuo)
+residuos_extremos
 # Los casos más extremos son gastos muy bajos en viajes de trabajo de 1 noche
 # sin pagar alojamiento, o gastos altos en estancias en casa de familiares.
 # Inusuales, pero posibles: no hay ninguno imposible.
@@ -230,15 +235,16 @@ train |>
 #   - Error de medición          -> corregir o pasar a NA.
 #   - Suceso raro e informativo  -> mantener y documentar.
 #   - Miembro de otra población  -> eliminar.
-tribble(
+decision <- tribble(
   ~metodo,                         ~detectados, ~causa,                                      ~accion,
   "Tukey extremo: NPERNOC",        sum(datos$NPERNOC > 30), "Estancias largas reales (verano, 2ª residencia)", "Mantener",
   "Tukey extremo: gasto",          sum(train$GASTOFI_TOTAL > quantile(train$GASTOFI_TOTAL, 0.75) + 3 * IQR(train$GASTOFI_TOTAL)), "Viajes largos al extranjero, avión, hotel",      "Mantener (ver opciones)",
-  "Rosner: log(gasto)",            0L,          "-",                                         "-",
+  "Rosner: log(gasto)",            sum(rosner$all.stats$Outlier), "-",                         "-",
   "Mahalanobis",                   sum(d_mahal > corte_mahal), "Hogares numerosos que viajan juntos",       "Mantener",
-  "Isolation Forest (1 %)",        nrow(top_iso), "Perfiles poco frecuentes / bloque con NA",   "Mantener",
+  "Isolation Forest (1 %)",        nrow(top_iso), "Perfiles poco frecuentes",                   "Mantener",
   "Residuo |r| > 3",               sum(abs(residuos) > 3), "Gastos inusuales pero posibles",            "Mantener (ver opciones)"
 )
+decision
 
 # Conclusión: NO se ha encontrado ningún error. Todos los outliers son sucesos
 # raros pero reales, así que NO se modifica ni se elimina ningún valor.
@@ -279,3 +285,29 @@ outliers |> summarise(across(where(is.logical), \(x) sum(x, na.rm = TRUE)),
 
 saveRDS(datos, here("data", "processed", "03_datos.rds"))  # sin cambios
 saveRDS(outliers, here("data", "processed", "03_outliers.rds"))
+
+# Resultados para el informe (reports/secciones/04_outliers.Rmd)
+saveRDS(
+  list(
+    univariante      = tabla_univariante,
+    noches_por_tipo  = noches_por_tipo,
+    estancias_largas = estancias_largas,
+    gasto_noche      = quantile(train$GASTOFI_TOTAL / train$NPERNOC, c(0, 0.5, 1)),
+    rosner           = rosner$all.stats,
+    mahal            = list(n = sum(d_mahal > corte_mahal), corte = corte_mahal,
+                            perfil = datos |> filter(d_mahal > corte_mahal) |>
+                              count(MH, MIEMV_15MAS, MIEMV_15MENOS, sort = TRUE)),
+    iforest          = list(cuantiles = quantile(pred_iso$anomaly_score, c(0, 0.5, 0.99, 1)),
+                            n_top = nrow(top_iso),
+                            pct_extranjero = mean(top_iso$PAISDEST != "España"),
+                            pct_paquete = mean(top_iso$PAQUETE %in% "Sí"),
+                            pct_trabajo = mean(top_iso$TIPOVIAJ %in% c("Desplazamiento al centro de trabajo", "Trabajo")),
+                            gasto_medio_top = mean(top_iso$GASTOFI_TOTAL, na.rm = TRUE)),
+    residuos         = list(r2 = summary(modelo_res)$r.squared,
+                            n_r3 = sum(abs(residuos) > 3), n_cook1 = sum(cook > 1),
+                            extremos = residuos_extremos,
+                            peso_min = min(pmin(1, 3 / abs(residuos)))),
+    decision         = decision
+  ),
+  here("data", "processed", "03_resultados.rds")
+)

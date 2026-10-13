@@ -1,3 +1,402 @@
 # Análisis exploratorio
 
-<!-- Diagnóstico de los datos, análisis univariante y bivariante respecto al gasto, comparación train/test. -->
+```{r eda-setup, include = FALSE}
+source(here::here("reports", "comun.R"))  # para poder compilar la sección sola
+# El EDA describe todas las variables originales: se vuelven a unir las tres
+# copias exactas que la limpieza elimina (DESTESP, GASTO_PAQ, PAISNACIO).
+eda_dat <- readRDS(here("data", "processed", "04_datos.rds")) |>
+  left_join(readRDS(here("data", "processed", "02_copias.rds")), by = "ID")
+eda_tr  <- eda_dat |> filter(set == "train") |> mutate(log_gasto = log(GASTOFI_TOTAL))
+eda_vars <- predictores(eda_dat)
+eda_cat  <- eda_vars[map_lgl(eda_dat[eda_vars], is.factor)]
+eda_num  <- setdiff(eda_vars, eda_cat)
+```
+
+El análisis exploratorio sigue la estructura del laboratorio de EDA de la asignatura
+(*Preprocessing*): primero la variable objetivo, después el análisis univariante y, por último,
+el bivariante (numérica-numérica, numérica-categórica y categórica-categórica).
+
+Se hace sobre los datos ya limpios e imputados (secciones 3 a 5). Así, las comparaciones no se ven
+afectadas por los valores perdidos estructurales, que ahora aparecen como la categoría
+"No aplica". Las relaciones con el gasto solo pueden estudiarse en train
+(`r num(nrow(eda_tr), 0)` viajes), que es el único conjunto con la variable objetivo.
+
+## Variables del conjunto de datos
+
+Cada fila es un viaje realizado por un residente en España, procedente de la Encuesta de Turismo de
+Residentes (ETR) del INE: `r num(sum(eda_dat$set == "train"), 0)` viajes en train y
+`r num(sum(eda_dat$set == "test"), 0)` en test. Las variables se agrupan en bloques temáticos.
+Las descripciones vienen de la página de datos de la competición, completadas con lo que se
+comprobó en la limpieza (sección 3) para las variables que Kaggle no documenta.
+
+```{r eda-diccionario}
+eda_acti <- names(eda_dat)[startsWith(names(eda_dat), "ACTI_")]
+eda_dicc <- tribble(
+  ~Bloque, ~vars, ~Descripción,
+  "Objetivo", "GASTOFI_TOTAL",
+    "Gasto total del viaje en euros (solo en train)",
+  "Destino", "PAISDEST",
+    "Zona de destino: España, Resto de Europa, África, América o Resto del mundo",
+  "Destino", "CCAADEST",
+    "Comunidad autónoma de destino (\"Extranjero\" si es fuera de España)",
+  "Destino", "PROVDEST",
+    "Provincia de destino (\"Extranjero\" si es fuera de España)",
+  "Destino", "DESTESP",
+    "Si el destino está en España (repite la información de PAISDEST)",
+  "Viaje", "MOTIV",
+    "Motivo principal: sol y playa, cultural, visita a familiares, trabajo, salud...",
+  "Viaje", "TIPOVIAJ",
+    "Tipo de viaje: fin de semana, puente, vacaciones de verano, trabajo, estudio, otros",
+  "Viaje", "NPERNOC",
+    "Número de noches",
+  "Viaje", "BLOQUE_ETAPAS",
+    "Información sobre las etapas del viaje (Sí / No)",
+  "Compañía", paste0("VIAJA_", c("SOLO", "PAREJA", "HIJOS", "OTROSFAMILIARES", "AMIGOS", "COMPTRABAJO")),
+    "Con quién viaja: solo, pareja, hijos, otros familiares, amigos, compañeros de trabajo",
+  "Compañía", c("MIEMV", "MIEMV_15MAS", "MIEMV_15MENOS"),
+    "Miembros del hogar que viajan: total, de 15 años o más y menores de 15 (MIEMV es la suma)",
+  "Alojamiento", "ALOJAPRIN",
+    "Tipo de alojamiento principal: hotel, vivienda en alquiler, casa propia o de familiares, camping...",
+  "Alojamiento", "NESTR_PPAL",
+    "Estrellas del hotel (solo si el alojamiento es un hotel)",
+  "Alojamiento", c("ANT_ALOJA", "RESERV_ALOJA"),
+    "Antelación y forma de reserva del alojamiento (solo alojamiento de pago)",
+  "Transporte", "TRANSPRIN",
+    "Medio de transporte principal: coche propio, avión, tren, autobús, ferry...",
+  "Transporte", "LOW_COST",
+    "Si la compañía aérea era de bajo coste (solo en avión)",
+  "Transporte", "AVE",
+    "Si se usó el AVE (solo en tren)",
+  "Transporte", c("ANT_TRANSP", "RESERV_TRANSP"),
+    "Antelación y forma de reserva del transporte (no aplica con coche propio)",
+  "Paquete turístico", "PAQUETE",
+    "Si el viaje se contrató como paquete turístico",
+  "Paquete turístico", c("PAQ_TRANSP", "PAQ_ALOJA", "PAQ_COMBEB", "PAQ_ACT"),
+    "Qué incluía el paquete: transporte, alojamiento, comidas y bebidas, actividades",
+  "Paquete turístico", c("PPAL_TRANSP_PAQ", "PPAL_ALOJA_PAQ"),
+    "Si el transporte o el alojamiento principal formaban parte del paquete",
+  "Paquete turístico", c("ANT_PAQ", "RESERV_PAQ"),
+    "Antelación y forma de reserva del paquete",
+  "Quién paga", c("PAGO_ALOJA", "PAGO_TRANS", "PAGO_MANUT"),
+    "Quién pagó el alojamiento, el transporte y la manutención (solo viajes de trabajo)",
+  "Partidas de gasto", paste0("GASTO_", c("PAQ", "ALOJA", "TRANS", "BAREST", "ACT", "BIENDUR", "RESTO")),
+    "Si hubo gasto en paquete, alojamiento, transporte, bares y restaurantes, actividades, bienes duraderos y resto (Sí / No; no son importes). No documentadas en Kaggle",
+  "Actividades", eda_acti,
+    "Actividades realizadas: deportes, naturaleza, cultura, ciudades, playa, gastronomía, compras, familia...",
+  "Valoración", "GRADO_SATISF",
+    "Satisfacción con el viaje, de 0 a 10 (no se pregunta en todos los motivos)",
+  "Valoración", "FIDELIDAD_DEST",
+    "Fidelidad o repetición del destino",
+  "Viajero", c("SEXO", "EDAD"),
+    "Sexo y edad del viajero",
+  "Viajero", c("ECIVIL", "CONV"),
+    "Estado civil y si convive en pareja",
+  "Viajero", "NIVELEST",
+    "Nivel de estudios (no se pregunta a menores de 16 años)",
+  "Viajero", c("RELAECON", "SITPROF"),
+    "Relación con la actividad económica (ocupado, parado, jubilado...) y situación profesional (solo ocupados)",
+  "Viajero", c("PAISNAC", "NACION", "PAISNACIO"),
+    "País de nacimiento, nacionalidad (española, extranjera o ambas) y país de la nacionalidad",
+  "Hogar y residencia", "CCAA_RESIDENCIA",
+    "Comunidad autónoma de residencia (venía codificada; se pasó a los nombres del INE)",
+  "Hogar y residencia", c("TAMAMU", "URBA"),
+    "Tamaño del municipio de residencia y grado de urbanización",
+  "Hogar y residencia", "TIPHOGAR",
+    "Tipo de hogar: unipersonal, pareja con o sin hijos, monoparental, otro",
+  "Hogar y residencia", "MH",
+    "Número de miembros del hogar. No documentada en Kaggle: siempre es mayor o igual que MIEMV",
+  "Hogar y residencia", "VIVSEC",
+    "Si el hogar tiene segunda vivienda. No documentada en Kaggle: todos los que se alojan en vivienda propia tienen \"Sí\"",
+  "Hogar y residencia", "INGR_HOG",
+    "Ingresos mensuales del hogar, por intervalos (incluye \"No contesta\")",
+  "Creadas en la limpieza", "GRADO_SATISF_APLICA",
+    "Si la pregunta de satisfacción se hace en ese viaje (marca los NA estructurales de GRADO_SATISF)"
+)
+
+# Tipo de una variable: numérica (rango) o categórica (nº de categorías)
+eda_tipo_1 <- function(v) {
+  x <- eda_dat[[v]]
+  if (is.numeric(x)) {
+    paste0("numérica (", num(min(x, na.rm = TRUE), 0), "–", num(max(x, na.rm = TRUE), 0), ")")
+  } else {
+    paste0("categórica (", nlevels(x), " categorías)")
+  }
+}
+
+# Tipo de un grupo de variables: resumido si todas son del mismo tipo
+eda_tipo <- function(vars) {
+  xs <- map(vars, \(v) eda_dat[[v]])
+  es_num <- map_lgl(xs, is.numeric)
+  if (length(vars) == 1) return(str_to_sentence(eda_tipo_1(vars)))
+  if (!any(es_num)) {
+    k <- range(map_int(xs, nlevels))
+    niveles <- if (k[1] == k[2]) k[1] else paste0(k[1], "–", k[2])
+    return(paste0(length(vars), " categóricas (", niveles, " categorías)"))
+  }
+  if (all(es_num)) {
+    r <- range(unlist(xs), na.rm = TRUE)
+    return(paste0(length(vars), " numéricas (", num(r[1], 0), "–", num(r[2], 0), ")"))
+  }
+  str_to_sentence(paste(map_chr(vars, eda_tipo_1), collapse = "; "))
+}
+
+eda_dicc |>
+  mutate(
+    Variables = map_chr(vars, \(v) if (length(v) > 3) paste0(str_extract(v[1], "^[A-Z]+_"), "* (", length(v), ")")
+                                    else paste(v, collapse = ", ")),
+    Tipo = map_chr(vars, eda_tipo),
+    Bloque = if_else(Bloque == lag(Bloque, default = ""), "", Bloque)
+  ) |>
+  select(Bloque, Variables, Tipo, Descripción) |>
+  kable(caption = "Variables del conjunto de datos (tras la limpieza)", align = "llll")
+```
+
+Además, el fichero original incluía `MES` y `ANYO`, que se eliminaron porque valen siempre "Agosto"
+y 2025 (varianza nula), y un identificador `ID` sin información predictiva. En total hay
+**`r length(eda_vars)` predictores**, casi todos categóricos
+(`r length(eda_cat)` frente a `r length(eda_num)` numéricos). Las categorías "No aplica",
+"No sabe" y "No contesta" se explican en la sección 3, donde también se eliminan las tres copias
+exactas que se detectan en el apartado de relaciones entre predictores.
+
+## Variable objetivo: el gasto total del viaje
+
+```{r eda-objetivo-tabla}
+eda_q <- quantile(eda_tr$GASTOFI_TOTAL, c(0, 0.25, 0.5, 0.75, 0.95, 0.99, 1))
+eda_desc <- psych::describe(eda_tr$GASTOFI_TOTAL)
+tibble(Estadístico = c("Mínimo", "Q1", "Mediana", "Media", "Q3", "Percentil 95",
+                       "Percentil 99", "Máximo", "Desviación típica", "Asimetría"),
+       Valor = c(num(eda_q[1:3], 0), num(mean(eda_tr$GASTOFI_TOTAL), 0), num(eda_q[4:7], 0),
+                 num(sd(eda_tr$GASTOFI_TOTAL), 0), num(eda_desc$skew, 2))) |>
+  kable(caption = "Distribución del gasto total del viaje (€, train)", align = "lr")
+```
+
+```{r eda-objetivo-graf, fig.cap = "Distribución del gasto: en euros (izquierda) y en escala logarítmica (derecha)", fig.height = 3.2}
+eda_tr |>
+  transmute(`Gasto (€)` = GASTOFI_TOTAL, `log(gasto)` = log_gasto) |>
+  pivot_longer(everything()) |>
+  ggplot(aes(value)) +
+  geom_histogram(bins = 50, fill = "steelblue", colour = "white") +
+  facet_wrap(~ name, scales = "free") +
+  labs(x = NULL, y = "Viajes") +
+  theme_minimal()
+```
+
+El gasto es **muy asimétrico**: la media (`r num(mean(eda_tr$GASTOFI_TOTAL), 0)` €) supera con
+creces a la mediana (`r num(median(eda_tr$GASTOFI_TOTAL), 0)` €), y la cola llega a
+`r num(max(eda_tr$GASTOFI_TOTAL), 0)` €. En escala logarítmica la distribución es casi simétrica.
+Como la métrica de la competición es el RMSE en euros, los viajes caros pesan mucho en el error.
+Se comprobó en el baseline que modelar el logaritmo empeora el RMSE (sección 7).
+
+## Variables numéricas
+
+```{r eda-num-tabla}
+eda_tr |>
+  select(all_of(eda_num)) |>
+  pivot_longer(everything(), names_to = "Variable") |>
+  group_by(Variable) |>
+  summarise(Mínimo = min(value, na.rm = TRUE), Mediana = median(value, na.rm = TRUE),
+            Media = mean(value, na.rm = TRUE), Máximo = max(value, na.rm = TRUE),
+            `Correlación con el gasto (Spearman)` =
+              cor(value, eda_tr$GASTOFI_TOTAL, method = "spearman", use = "complete.obs")) |>
+  arrange(desc(abs(`Correlación con el gasto (Spearman)`))) |>
+  mutate(across(c(Mínimo, Mediana, Máximo), \(x) num(x, 0)),
+         across(c(Media, `Correlación con el gasto (Spearman)`), \(x) num(x, 2))) |>
+  kable(caption = "Variables numéricas: resumen y correlación de rangos con el gasto (train)",
+        align = "lrrrrr")
+```
+
+Se usa la correlación de Spearman, de rangos, porque el gasto es muy asimétrico y la relación no
+tiene por qué ser lineal. **El número de noches es, con diferencia, la variable numérica más
+relacionada con el gasto**. Las demás (edad, tamaño del hogar, personas que viajan, satisfacción)
+apenas tienen relación por sí solas.
+
+```{r eda-noches, fig.cap = "Gasto frente a noches (escala logarítmica en ambos ejes) y gasto por noche", fig.height = 3.4}
+eda_tr |>
+  mutate(Destino = if_else(PAISDEST == "España", "España", "Extranjero"),
+         `Gasto por noche (€)` = GASTOFI_TOTAL / NPERNOC) |>
+  ggplot(aes(NPERNOC, GASTOFI_TOTAL, colour = Destino)) +
+  geom_jitter(alpha = 0.25, width = 0.03, height = 0, size = 0.8) +
+  geom_smooth(method = "lm", se = FALSE) +
+  scale_x_log10() +
+  scale_y_log10() +
+  labs(x = "Noches (escala log)", y = "Gasto (€, escala log)") +
+  theme_minimal()
+eda_pend <- coef(lm(log_gasto ~ log(NPERNOC), data = eda_tr))[2]
+```
+
+En escala doble logarítmica la relación es casi lineal, con pendiente
+`r num(eda_pend, 2)`. Al ser menor que 1, **el gasto crece con las noches, pero menos que
+proporcionalmente**: el gasto por noche baja en los viajes largos (correlación de Spearman entre
+noches y gasto por noche: `r num(cor(eda_tr$NPERNOC, eda_tr$GASTOFI_TOTAL / eda_tr$NPERNOC, method = "spearman"), 2)`).
+Además, la recta de los viajes al extranjero está claramente por encima de la de los viajes por
+España.
+
+## Variables categóricas frente al gasto
+
+Para medir cuánto se relaciona cada variable categórica con el gasto se usa **η²** (eta
+cuadrado): la proporción de la variabilidad del gasto que explican las diferencias entre las
+medias de sus categorías. Equivale al R² de un ANOVA de un factor y es un método de selección de
+tipo **filtro** (laboratorio, apartado 5.2.1). Se calcula sobre el gasto en euros, que es la
+escala de la métrica, y sobre su logaritmo, menos sensible a los viajes muy caros.
+
+```{r eda-eta}
+eta2 <- function(y, g) {
+  medias <- tapply(y, g, mean)
+  n <- tapply(y, g, length)
+  sum(n * (medias - mean(y))^2, na.rm = TRUE) / sum((y - mean(y))^2)
+}
+eda_eta <- tibble(
+  variable = eda_cat,
+  niveles  = map_int(eda_cat, \(v) nlevels(droplevels(eda_tr[[v]]))),
+  euros    = map_dbl(eda_cat, \(v) eta2(eda_tr$GASTOFI_TOTAL, eda_tr[[v]])),
+  log      = map_dbl(eda_cat, \(v) eta2(eda_tr$log_gasto, eda_tr[[v]]))
+)
+```
+
+```{r eda-eta-graf, fig.cap = "Las 20 variables categóricas más relacionadas con el gasto (η²)", fig.height = 5}
+eda_eta |>
+  slice_max(pmax(euros, log), n = 20) |>
+  pivot_longer(c(euros, log), names_to = "Escala", values_to = "eta2") |>
+  mutate(Escala = if_else(Escala == "euros", "Gasto (€)", "log(gasto)")) |>
+  ggplot(aes(eta2, fct_reorder(variable, eta2, max), fill = Escala)) +
+  geom_col(position = "dodge") +
+  labs(x = "η² (proporción de varianza explicada)", y = NULL) +
+  theme_minimal()
+```
+
+Las variables más relacionadas con el gasto describen **el destino, el tipo de viaje, el
+alojamiento y el transporte**:
+
+```{r eda-cat-graf, fig.cap = "Gasto según el destino, el tipo de viaje, el alojamiento y el transporte (escala log)", fig.height = 7}
+eda_largo <- eda_tr |>
+  transmute(
+    GASTOFI_TOTAL,
+    `Destino (PAISDEST)` = as.character(PAISDEST),
+    `Tipo de viaje (TIPOVIAJ)` = as.character(TIPOVIAJ),
+    `Alojamiento (ALOJAPRIN)` = str_trunc(as.character(ALOJAPRIN), 40),
+    `Transporte (TRANSPRIN)` = str_trunc(as.character(TRANSPRIN), 40)
+  ) |>
+  pivot_longer(-GASTOFI_TOTAL, names_to = "variable", values_to = "categoria")
+
+eda_largo |>
+  ggplot(aes(GASTOFI_TOTAL, fct_reorder(categoria, GASTOFI_TOTAL, median))) +
+  geom_boxplot(fill = "skyblue", outlier.size = 0.4, outlier.alpha = 0.3) +
+  scale_x_log10() +
+  facet_wrap(~ variable, scales = "free_y", ncol = 2) +
+  labs(x = "Gasto (€, escala log)", y = NULL) +
+  theme_minimal(base_size = 8)
+```
+
+```{r eda-destino-tabla}
+eda_tr |>
+  group_by(Destino = PAISDEST) |>
+  summarise(Viajes = n(), `Gasto mediano (€)` = median(GASTOFI_TOTAL),
+            `Noches (mediana)` = median(NPERNOC),
+            `Gasto por noche, mediana (€)` = median(GASTOFI_TOTAL / NPERNOC)) |>
+  arrange(`Gasto mediano (€)`) |>
+  mutate(across(where(is.double), \(x) num(x, 0))) |>
+  kable(caption = "Gasto según el destino (train)", align = "lrrrr")
+```
+
+- **Destino.** Es la variable que más explica el gasto en euros
+  (η² = `r num(filter(eda_eta, variable == "PAISDEST")$euros, 2)`). Un viaje a América o al
+  resto del mundo cuesta en mediana unas diez veces más que uno por España. No solo porque sean más
+  largos: también es mayor el gasto por noche.
+- **Tipo de viaje.** Es la más relacionada con el logaritmo del gasto
+  (η² = `r num(filter(eda_eta, variable == "TIPOVIAJ")$log, 2)`). Las vacaciones de verano son
+  largas y caras, y los fines de semana y puentes, cortos y baratos.
+- **Alojamiento.** La diferencia clave es entre alojamiento **de pago** (hotel, alquiler,
+  crucero) y **gratuito** (casa propia o de familiares). Lo confirma `GASTO_ALOJA` ("hubo gasto en
+  alojamiento"): mediana de
+  `r num(median(eda_tr$GASTOFI_TOTAL[eda_tr$GASTO_ALOJA == "Sí"]), 0)` € frente a
+  `r num(median(eda_tr$GASTOFI_TOTAL[eda_tr$GASTO_ALOJA == "No"]), 0)` €.
+- **Transporte.** El avión y el crucero se asocian a los viajes más caros, y el coche propio y el
+  autobús a los más baratos.
+- **Ingresos del hogar.** El gasto mediano crece con el nivel de ingresos, pero la relación es más
+  débil (η² = `r num(filter(eda_eta, variable == "INGR_HOG")$log, 3)`).
+- **Poca o ninguna relación:** el sexo, el tipo de hogar, la convivencia en pareja y muchas
+  actividades concretas tienen η² prácticamente nulo.
+
+## Variables que pueden construirse
+
+Algunas combinaciones de variables están más relacionadas con el gasto que las variables por
+separado. Son candidatas para la fase de ingeniería de variables (sección 6):
+
+```{r eda-nuevas}
+eda_n_partidas <- eda_tr |>
+  select(GASTO_ALOJA, GASTO_TRANS, GASTO_BAREST, GASTO_ACT, GASTO_BIENDUR, GASTO_RESTO) |>
+  mutate(across(everything(), \(x) x == "Sí")) |>
+  rowSums()
+eda_n_act <- rowSums(eda_tr |> select(starts_with("ACTI_")) |> mutate(across(everything(), \(x) x == "Sí")))
+eda_dentro <- as.character(eda_tr$CCAA_RESIDENCIA) == as.character(eda_tr$CCAADEST)
+tibble(
+  `Variable candidata` = c("Nº de partidas con gasto (GASTO_*)", "Nº de actividades (ACTI_*)",
+                           "Viaje dentro de la comunidad de residencia"),
+  `Relación con el gasto` = c(
+    paste("Spearman", num(cor(eda_n_partidas, eda_tr$GASTOFI_TOTAL, method = "spearman"), 2)),
+    paste("Spearman", num(cor(eda_n_act, eda_tr$GASTOFI_TOTAL, method = "spearman"), 2)),
+    paste0("Mediana ", num(median(eda_tr$GASTOFI_TOTAL[eda_dentro]), 0), " € (sí) frente a ",
+           num(median(eda_tr$GASTOFI_TOTAL[!eda_dentro]), 0), " € (no)"))
+) |>
+  kable(caption = "Variables derivadas candidatas (train)", align = "ll")
+```
+
+## Relaciones entre predictores
+
+Para detectar variables **redundantes** (laboratorio, apartado 5.1, preselección) se calculó la
+**V de Cramér** entre todos los pares de variables categóricas: vale 0 si son independientes y 1
+si una determina por completo a la otra.
+
+```{r eda-cramer}
+v_cramer <- function(a, b) {
+  t <- table(a, b)
+  t <- t[rowSums(t) > 0, colSums(t) > 0, drop = FALSE]
+  if (min(dim(t)) < 2) return(NA_real_)
+  chi <- suppressWarnings(chisq.test(t, correct = FALSE)$statistic)
+  unname(sqrt(chi / (sum(t) * (min(dim(t)) - 1))))
+}
+eda_pares <- combn(eda_cat, 2, simplify = FALSE)
+eda_v <- tibble(a = map_chr(eda_pares, 1), b = map_chr(eda_pares, 2),
+                V = map_dbl(eda_pares, \(p) v_cramer(eda_dat[[p[1]]], eda_dat[[p[2]]]))) |>
+  arrange(desc(V))
+
+eda_v |>
+  filter(V >= 0.84) |>
+  transmute(`Variable 1` = a, `Variable 2` = b, `V de Cramér` = num(V, 2)) |>
+  kable(caption = "Pares de variables categóricas casi redundantes (V ≥ 0,84)", align = "llr")
+```
+
+- **Redundancias exactas (V = 1):**
+  - La provincia determina la comunidad de destino (`PROVDEST` → `CCAADEST`), y esta determina si
+    el destino es España (`DESTESP`).
+  - `GASTO_PAQ` se deduce de `PAQUETE`, y `PAISNACIO` de `NACION`.
+  - `GRADO_SATISF_APLICA` se construyó a partir del motivo del viaje (y coincide con el
+    "No aplica" de `FIDELIDAD_DEST`).
+- **Casi redundantes:** las variables del alojamiento (`GASTO_ALOJA`, `ALOJAPRIN`, `ANT_ALOJA`,
+  `RESERV_ALOJA`), porque todas distinguen entre alojamiento de pago y gratuito, y el país de
+  nacimiento frente a la nacionalidad.
+- Muchos otros pares superan V = 0,7, sobre todo el motivo del viaje con las actividades (como
+  `MOTIV`–`ACTI_FAMILIA` en la tabla). Esa asociación está inflada por la estructura de la
+  encuesta: la categoría "No aplica" aparece en los mismos viajes en todas esas variables. Por eso
+  no se interpreta como redundancia.
+
+Entre las numéricas, `MIEMV` es exactamente la suma de `MIEMV_15MAS` y `MIEMV_15MENOS`
+(combinación lineal, laboratorio 5.1.3).
+
+## Conclusiones para las siguientes fases
+
+1. **Las noches son la variable principal**, con una relación casi lineal en escala doble
+   logarítmica y un gasto por noche decreciente. En modelos lineales conviene usar
+   `log(NPERNOC)`; a los árboles no les afecta la escala.
+2. **El destino es la variable con más peso en euros.** `PROVDEST` tiene 53 niveles, algunos con
+   muy pocos viajes: hay que agrupar las provincias poco frecuentes o quedarse con la comunidad.
+3. **Destino × noches:** el gasto por noche cambia mucho según el destino. Los árboles captan esta
+   interacción solos; en los modelos lineales habría que crearla.
+4. **Variables nuevas:** número de partidas con gasto, número de actividades, viaje dentro de la
+   propia comunidad y alojamiento de pago frente a gratuito.
+5. **Variables redundantes que pueden eliminarse:** `DESTESP`, `GASTO_PAQ` y `PAISNACIO`
+   (cada una se deduce por completo de otra con más información) y, en los modelos lineales,
+   `MIEMV_15MAS` o `MIEMV_15MENOS`.
+6. **Variables con poca relación** (sexo, tipo de hogar, convivencia, varias actividades):
+   candidatas a descartar, a confirmar con métodos de selección integrados (importancia de *random
+   forest*, LASSO).

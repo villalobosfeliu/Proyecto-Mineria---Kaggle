@@ -1,3 +1,256 @@
 # Valores perdidos
 
-<!-- Diagnóstico (MCAR/MAR/MNAR y estructurales), métodos de imputación comparados y elección final. -->
+```{r missings-setup, include = FALSE}
+source(here::here("reports", "comun.R"))  # para poder compilar la sección sola
+library(VIM)
+library(naniar)
+
+mis_01  <- readRDS(here("data", "processed", "01_datos.rds"))   # antes de limpiar
+mis_dat <- readRDS(here("data", "processed", "03_datos.rds"))   # antes de imputar
+mis_res <- readRDS(here("data", "processed", "04_resultados.rds"))
+
+mis_X <- mis_dat |> select(all_of(predictores(mis_dat)))
+mis_estructural <- mis_dat$GRADO_SATISF_APLICA == "No"
+mis_na <- is.na(mis_X)
+mis_na[mis_estructural, "GRADO_SATISF"] <- FALSE   # NA estructurales: no se imputan
+mis_falta_acti <- is.na(mis_X$ACTI_PLAYA)
+mis_n_vars_01 <- sum(colSums(is.na(mis_01 |> select(-set, -ID, -GASTOFI_TOTAL))) > 0)
+mis_filas_na <- sum(rowSums(mis_na) > 0)
+```
+
+El tratamiento de los valores perdidos sigue los pasos de la clase 3 (*Preprocessing I*,
+actividad 1: identificar, comprobar la calidad, caracterizar el mecanismo y tratar) y las
+herramientas del laboratorio *Advanced Preprocessing* (apartado 4). El código está en
+`src/02_limpieza.R` (paso 5) y `src/04_missings.R`.
+
+## Primero: distinguir "no aplica" de "falta"
+
+Antes de imputar hay que saber **por qué falta cada dato**. Además de los mecanismos MCAR, MAR y
+MNAR, el informe técnico de la clase 3 (fase VI) describe los valores perdidos
+**estructurales**: el dato no existe porque la pregunta no tiene sentido para ese individuo.
+
+En una encuesta como esta, la mayoría de los NA son de este tipo: preguntas que no se le hacen a
+ese viaje. Antes de la limpieza había `r mis_n_vars_01` variables con valores perdidos, algunas con
+más del 95 % vacías. Pero no faltaba información: por ejemplo, `LOW_COST` solo se pregunta a
+quien viaja en avión. Imputar estos NA significaría inventarse respuestas a preguntas que no se
+hicieron.
+
+Por eso, en la limpieza, 14 reglas (comprobadas al 100 % y verificadas con el paquete
+`validate`) convierten estos NA en la categoría **"No aplica"**. Dos de ellas se descubrieron
+precisamente al diagnosticar los valores perdidos, al cruzar los bloques de NA con el resto de
+variables:
+
+- Un bloque de 134 viajes sin acompañantes, paquete ni antelación coincidía **exactamente** con los
+  134 desplazamientos al centro de trabajo, a los que no se les hacen esas preguntas.
+- Las 37 personas sin nivel de estudios ni situación laboral tenían **todas 15 años**: a los
+  menores no se les pregunta.
+
+```{r missings-tabla-estructurales}
+mis_vars_ej <- c("LOW_COST", "AVE", "NESTR_PPAL", "PAGO_ALOJA", "PAQ_ALOJA",
+                 "ANT_TRANSP", "SITPROF", "VIAJA_SOLO", "NIVELEST")
+tibble(Variable = mis_vars_ej,
+       `NA antes de limpiar` = map_dbl(mis_vars_ej, \(v) mean(is.na(mis_01[[v]]))),
+       `NA reales` = map_dbl(mis_vars_ej, \(v) mean(is.na(mis_dat[[v]])))) |>
+  mutate(across(-Variable, \(x) pct(x))) |>
+  kable(caption = "Ejemplos: NA antes de la limpieza y NA reales que quedan", align = "lrr")
+```
+
+`GRADO_SATISF` es la única excepción: al ser numérica no admite la categoría "No aplica", así
+que sus NA estructurales se mantienen, marcados con la variable `GRADO_SATISF_APLICA`, y no se
+imputan.
+
+Tras la limpieza solo quedan **`r num(mis_filas_na, 0)` viajes con algún valor perdido real
+(`r pct(mis_filas_na / nrow(mis_X))`)**.
+
+## Diagnóstico
+
+### Cantidad y patrones
+
+```{r missings-cantidad}
+tibble(variable = colnames(mis_na), n = colSums(mis_na)) |>
+  filter(n > 0) |>
+  mutate(Variables = if_else(str_starts(variable, "ACTI_"), "ACTI_* (26 actividades)", variable)) |>
+  group_by(Variables) |>
+  summarise(`Viajes con NA` = max(n)) |>
+  mutate(`%` = pct(`Viajes con NA` / nrow(mis_X), 2)) |>
+  arrange(desc(`Viajes con NA`)) |>
+  kable(caption = "Valores perdidos reales por variable", align = "lrr")
+```
+
+```{r missings-aggr, results = "hide", fig.cap = "Patrones de valores perdidos (VIM::aggr). Izquierda: proporción de NA por variable; derecha: combinaciones de NA (amarillo) y su frecuencia. Las 26 ACTI_* faltan siempre a la vez y se representan con una sola columna (ACTI). SATISF = GRADO_SATISF, FIDEL = FIDELIDAD_DEST, ANT_P = ANT_PAQ, RES_P = RESERV_PAQ, ALOJ_P = PPAL_ALOJA_PAQ.", fig.width = 9, fig.height = 4.5, out.width = "100%"}
+mis_X |>
+  mutate(GRADO_SATISF = if_else(mis_estructural, 0, GRADO_SATISF)) |>
+  select(ACTI = ACTI_PLAYA, SATISF = GRADO_SATISF, FIDEL = FIDELIDAD_DEST,
+         ANT_P = ANT_PAQ, RES_P = RESERV_PAQ, ALOJ_P = PPAL_ALOJA_PAQ) |>
+  aggr(col = c("navyblue", "yellow"), numbers = TRUE, prop = FALSE, sortVars = TRUE,
+       cex.axis = 0.7, cex.numbers = 0.8, gap = 3,
+       ylab = c("Viajes con NA", "Patrón (nº de viajes)"))
+```
+
+Hay dos bloques independientes:
+
+1. **`r sum(mis_falta_acti)` viajes sin la sección de actividades**: las 26 variables `ACTI_*`
+   faltan siempre juntas. En `r sum(is.na(mis_X$FIDELIDAD_DEST))` de ellos falta también la
+   valoración del viaje (`GRADO_SATISF` y `FIDELIDAD_DEST`). No es un despiste en una pregunta,
+   sino una parte del cuestionario sin responder.
+2. **`r sum(is.na(mis_X$ANT_PAQ))` viajes con paquete turístico** sin la antelación ni la forma de
+   reserva del paquete.
+
+### Mecanismo de la ausencia
+
+El tratamiento depende del mecanismo (clase 3): si los NA son MCAR o MAR se pueden imputar; si
+son MNAR hay que tener cuidado.
+
+```{r missings-mecanismo}
+mis_motivo <- mis_X |>
+  mutate(falta = mis_falta_acti) |>
+  group_by(MOTIV) |>
+  summarise(n = n(), pct_na = mean(falta)) |>
+  arrange(desc(pct_na))
+
+mis_sombra <- mis_dat |>
+  mutate(falta = if_else(mis_falta_acti, "Sin actividades (NA)", "Con actividades")) |>
+  filter(set == "train")
+mis_wilcox <- wilcox.test(GASTOFI_TOTAL ~ falta, data = mis_sombra)
+mis_med <- mis_sombra |> group_by(falta) |> summarise(mediana = median(GASTOFI_TOTAL))
+```
+
+- **Test de Little** (laboratorio 4.2; hipótesis nula: los NA son MCAR): estadístico
+  `r num(mis_res$little$statistic, 1)` con `r mis_res$little$df` grados de libertad,
+  p = `r num(mis_res$little$p.value, 4)`. **Se rechaza que sean completamente aleatorios.**
+  El test solo admite variables numéricas, así que las binarias se codificaron como 0/1 y se
+  usaron los viajes en los que se hacen estas preguntas.
+- **La ausencia depende del motivo del viaje**, una variable observada: desde el 0 % en turismo de
+  compras, gastronómico o termal hasta el `r pct(max(mis_motivo$pct_na))` en "otros motivos
+  profesionales". Es el comportamiento de un mecanismo **MAR**.
+- **Matriz sombra** (laboratorio 4.3.1): los viajes sin actividades gastan menos, con una mediana
+  de `r num(mis_med$mediana[mis_med$falta == "Sin actividades (NA)"], 0)` € frente a
+  `r num(mis_med$mediana[mis_med$falta == "Con actividades"], 0)` € (Wilcoxon,
+  p = `r format(mis_wilcox$p.value, digits = 2, decimal.mark = ",")`).
+
+```{r missings-sombra, fig.cap = "Gasto según si faltan las actividades (escala logarítmica)", fig.height = 3.5, out.width = "65%"}
+ggplot(mis_sombra, aes(falta, GASTOFI_TOTAL)) +
+  geom_boxplot(fill = "skyblue") +
+  scale_y_log10() +
+  labs(x = NULL, y = "Gasto total (€, escala log)") +
+  theme_minimal()
+```
+
+**Conclusión: los valores perdidos son MAR**, y según la clase 3 se tratan imputando. Que sean
+MNAR no se puede descartar formalmente (dependerían de los propios valores no observados), pero no
+hay motivos para pensarlo: falta una sección entera del cuestionario, no una pregunta delicada, y
+la ausencia se explica por variables observadas. El único caso claro de MNAR del conjunto de datos,
+`INGR_HOG = "No contesta"` (los ingresos altos tienden a no declararse, el ejemplo de la clase),
+**no se imputó**: se mantuvo como categoría propia.
+
+## Métodos de imputación comparados
+
+Se compararon seis métodos, todos del temario. Se aplican a train y test juntos y **sin usar nunca
+el gasto**, porque el test no lo tiene (por eso se descartó la imputación con la media de cada
+grupo del objetivo del laboratorio 4.6).
+
+| Método | Referencia en el curso | Funcionamiento |
+|---|---|---|
+| M0. NA como categoría | Clase 3, actividad 1 | Los NA pasan a "Desconocido" (es lo que hace el baseline) |
+| M1. Moda / mediana | Laboratorio 4.4 | Valor más frecuente (o mediana) de la variable |
+| M2. kNN | Clase 3, método 1; `0-kNN-Completo.R` | Valor de los 5 viajes más parecidos (distancia de Gower, `VIM::kNN`) |
+| M3. MIMMI | Clase 3, método 4 (Gibert, 2013); `1 - MIMMIK.R` | Clustering jerárquico (Ward) con las variables completas; moda o media del cluster (k = 8) |
+| M4. missForest | Clase 3, método 5; laboratorio 4.9 | Un *random forest* por variable, iterando hasta converger |
+| M5. MICE | Clase 3, método 2; laboratorio 4.7 | Ecuaciones encadenadas con *predictive mean matching*, 5 imputaciones combinadas por moda o media |
+
+En MICE hubo que adaptar el laboratorio. Allí se eliminan las variables categóricas, pero aquí casi
+todas lo son, así que se mantuvieron y se imputaron también con `pmm`, que `mice` admite para
+factores desde la versión 3.16. Además se limitaron los predictores de cada ecuación con
+`quickpred()`, sin factores de más de 10 niveles: con la regresión multinomial por defecto cada
+ejecución tardaba 9 minutos, y así tarda unos 90 segundos.
+
+## Comparación
+
+Se usaron tres criterios:
+
+1. **Precisión con datos enmascarados** (la idea del laboratorio 4.9 con `prodNA` y `mixError`).
+   El valor real de un NA es desconocido, así que se tomaron 234 viajes completos, se escondieron
+   sus valores con el mismo patrón que los NA reales, se imputaron y se compararon con la verdad.
+2. **Distribución antes y después** (clase 3, actividad 2) y **coherencia**: imputar "No aplica"
+   en una pregunta que sí aplicaba a ese viaje es imposible.
+3. **Efecto en el modelo**: RMSE de validación cruzada con los mismos *folds* y el mismo modelo
+   de referencia.
+
+Para las actividades no sirve el porcentaje de aciertos. Solo el
+`r pct(filter(mis_res$distribucion, str_starts(metodo, "Observados"))$pct_si_acti / 100, 0)` de los
+valores observados son "Sí": poner siempre "No" acierta mucho pero no recupera ningún "Sí". Es el
+problema que la clase 3 señala en la imputación por la media, que reduce artificialmente la
+varianza. Por eso se usa el **error equilibrado**, que da el mismo peso a los aciertos en cada
+clase:
+
+$$\text{error equilibrado} = 1 - \frac{\text{acierto en los "Sí"} + \text{acierto en los "No"}}{2}$$
+
+Con este criterio, imputar siempre la moda obtiene 0,5, lo mismo que tirar una moneda.
+
+```{r missings-comparacion}
+mis_tabla <- mis_res$precision |>
+  left_join(mis_res$distribucion |> select(metodo, pct_si_acti, imposibles), by = "metodo") |>
+  full_join(mis_res$cv |> filter(!str_detect(metodo, "indicador")) |> select(metodo, rmse_cv),
+            by = "metodo") |>
+  mutate(orden = str_extract(metodo, "^M[0-9]")) |>
+  arrange(orden) |>
+  transmute(
+    Método = metodo,
+    `Error actividades` = pct(error_acti),
+    `Error equilibrado actividades` = num(error_eq_acti, 2),
+    `"Sí" recuperados` = pct(acierto_si_acti, 0),
+    `Error equilibrado valoración` = num(error_eq_fidelid, 2),
+    `RMSE satisfacción (0-10)` = num(rmse_satisf, 2),
+    `% "Sí" imputados` = if_else(is.na(pct_si_acti), NA, paste0(num(pct_si_acti, 1), " %")),
+    Imposibles = imposibles,
+    `RMSE CV (€)` = num(rmse_cv, 2)
+  ) |>
+  mutate(across(-Método, \(x) if_else(str_detect(as.character(x), "NA"), NA, as.character(x))))
+kable(mis_tabla, align = "lrrrrrrrr",
+      caption = paste0("Comparación de los métodos. En los datos observados, el ",
+                       num(filter(mis_res$distribucion, str_starts(metodo, "Observados"))$pct_si_acti, 1),
+                       " % de las actividades son \"Sí\"."))
+```
+
+## Decisión
+
+```{r missings-decision}
+mis_cv <- mis_res$cv
+mis_rango <- range(mis_cv$rmse_cv[!str_detect(mis_cv$metodo, "indicador")])
+mis_sd <- mean(mis_cv$sd_folds)
+mis_cv_mf <- mis_cv$rmse_cv[mis_cv$metodo == mis_res$mejor]
+mis_cv_ind <- mis_cv$rmse_cv[str_detect(mis_cv$metodo, "indicador")]
+```
+
+Se eligió **missForest**:
+
+- Es el mejor en las tres variables imputadas: actividades (error equilibrado
+  `r num(filter(mis_res$precision, metodo == mis_res$mejor)$error_eq_acti, 2)`), valoración
+  (`r num(filter(mis_res$precision, metodo == mis_res$mejor)$error_eq_fidelid, 2)`) y satisfacción
+  (RMSE de `r num(filter(mis_res$precision, metodo == mis_res$mejor)$rmse_satisf, 2)` puntos sobre 10).
+- Es el único método multivariante que no imputa ningún valor imposible. MIMMI, por ejemplo, imputa
+  `r filter(mis_res$distribucion, str_starts(metodo, "M3"))$imposibles` veces "No aplica" en
+  preguntas que sí aplicaban, porque algún cluster está dominado por viajes de trabajo o de salud.
+- Su propio error estimado (*out-of-bag*) es bajo: NRMSE = `r num(mis_res$oob_missforest[["NRMSE"]], 3)`
+  y PFC = `r num(mis_res$oob_missforest[["PFC"]], 3)`.
+
+**El método de imputación no cambia la capacidad predictiva.** Todos los métodos obtienen un RMSE
+de validación cruzada entre `r num(mis_rango[1], 1)` y `r num(mis_rango[2], 1)` €, una diferencia
+muy inferior a la variabilidad entre *folds* (desviación típica ≈ `r num(mis_sd, 0)` €). Con solo
+un `r pct(mis_filas_na / nrow(mis_X))` de viajes afectados es lo esperable, así que la elección se
+basa en la calidad de la imputación y no en el RMSE.
+
+Por último, como propone la clase 3, se probó a añadir una variable indicadora `NA_ACTIVIDADES`
+("faltaban las actividades"), ya que esos viajes gastan menos. No mejoró el modelo
+(`r num(mis_cv_ind, 1)` € frente a `r num(mis_cv_mf, 1)` €), así que, siguiendo el criterio del
+equipo (un cambio solo se mantiene si baja el RMSE de validación cruzada), no se añadió.
+
+## Limitaciones
+
+- El mecanismo MNAR no se puede contrastar con los datos observados; la conclusión de que los NA son
+  MAR se basa en el test de Little, en la relación con el motivo del viaje y en el tipo de ausencia.
+- El test de Little solo admite variables numéricas, por lo que se aplicó sobre una selección de
+  variables con las binarias codificadas como 0/1.
+- El número de clusters de MIMMI (k = 8) se fijó a priori, sin un análisis de sensibilidad.
+- La imputación se hizo con train y test juntos. No supone fuga de información, porque no usa el
+  gasto y los predictores del test están disponibles en el momento de predecir.

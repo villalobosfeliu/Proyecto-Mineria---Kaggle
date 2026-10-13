@@ -1,3 +1,61 @@
 # Introducción
 
-<!-- Problema, objetivo (predecir GASTOFI_TOTAL), métrica RMSE y datos disponibles. -->
+```{r intro-setup, include = FALSE}
+source(here::here("reports", "comun.R"))  # para poder compilar la sección sola
+intro_raw   <- readRDS(here("data", "processed", "01_datos.rds"))
+intro_final <- readRDS(here("data", "processed", "04_datos.rds"))
+intro_base  <- readRDS(here("data", "processed", "07_resultados.rds"))$resumen
+```
+
+## El problema
+
+El objetivo de la competición *ETR Travel Spending Prediction Challenge* es predecir el **gasto
+total de un viaje** (`GASTOFI_TOTAL`, en euros) a partir de las características del viaje y del
+viajero. Los datos proceden de la Encuesta de Turismo de Residentes (ETR) del INE: cada fila es un
+viaje realizado por un residente en España en agosto de 2025.
+
+Es un problema de **regresión supervisada**. Se dispone de `r num(sum(intro_raw$set == "train"), 0)`
+viajes con el gasto conocido (*train*) y hay que predecir el de otros
+`r num(sum(intro_raw$set == "test"), 0)` (*test*). Las predicciones se evalúan con el **RMSE**
+(raíz del error cuadrático medio): cuanto menor, mejor. Al elevar los errores al cuadrado, el RMSE
+penaliza mucho fallar en los viajes caros.
+
+Los datos se entregaron deliberadamente sin preparar: incluyen valores perdidos, categorías con
+códigos especiales, variables redundantes y valores extremos. Por eso buena parte del trabajo es el
+preprocesado.
+
+## Cómo se ha organizado el trabajo
+
+El proyecto sigue las fases de la metodología vista en clase (*business understanding*,
+adquisición y comprensión de los datos, preprocesado, modelado y evaluación). Cada fase es un
+script de `src/` que lee el resultado de la anterior, de modo que toda la solución se reproduce
+ejecutándolos en orden:
+
+| Fase | Script | Qué hace | Sección |
+|---|---|---|---|
+| Carga y diagnóstico | `01_carga.R` | Lee los datos, junta train y test y describe los problemas de calidad | 2 y 3 |
+| Limpieza | `02_limpieza.R` | Corrige errores, recodifica los valores perdidos estructurales y valida la coherencia | 3 |
+| Valores atípicos | `03_outliers.R` | Detecta outliers y decide su tratamiento | 4 |
+| Valores perdidos | `04_missings.R` | Diagnostica e imputa los valores perdidos reales | 5 |
+| Variables | `05_features.R` | Crea variables nuevas y selecciona las útiles | 6 |
+| Validación | `06_validacion.R` | Crea los *folds* de validación cruzada comunes | 7 |
+| Modelos | `07_baseline.R` y siguientes | Modelo de referencia y modelos candidatos | 7 |
+
+Tres criterios se aplican en todo el proyecto:
+
+1. **El test no tiene la variable objetivo.** Ningún paso del preprocesado usa el gasto, porque lo
+   que se aplique a train debe poder aplicarse igual a test. Tampoco se eliminan nunca filas de
+   test: hay que predecir todos los viajes.
+2. **Las decisiones se toman con validación cruzada.** Se usan siempre los mismos 5 *folds*
+   (sección 7), y una alternativa solo se mantiene si mejora el RMSE de validación cruzada del modelo
+   de referencia. El *leaderboard* público de Kaggle se calcula solo con la mitad del test, así que
+   no se usa para decidir.
+3. **Para eliminar variables:** si la decisión no necesita un modelo (variables constantes o copias
+   exactas de otra), se toma en la limpieza; si hay que compararla con validación cruzada, en la fase
+   de variables.
+
+Tras el preprocesado, los modelos disponen de `r length(predictores(intro_final))` predictores.
+El modelo de referencia, un *random forest* sin optimizar, obtiene un RMSE de validación cruzada de
+`r num(intro_base$rmse_cv[str_detect(intro_base$modelo, "^Random Forest \\(euros")], 2)` €,
+frente a los `r num(intro_base$rmse_cv[str_detect(intro_base$modelo, "^Nulo")], 2)` € de predecir
+siempre el gasto medio.

@@ -12,10 +12,11 @@ output:
 ---
 
 ```{r setup, include = FALSE}
-knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+source(here::here("reports", "comun.R"))  # paquetes, opciones y funciones comunes
 ```
 
 <!-- Este fichero solo junta las secciones. Cada persona escribe en su .Rmd de secciones/. -->
+<!-- Antes de compilar hay que ejecutar los scripts de src/ (generan data/processed/). -->
 
 ```{r, child = "secciones/01_introduccion.Rmd"}
 ```
