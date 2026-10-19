@@ -84,5 +84,18 @@ mod_res$importancia |>
 Las variables que más usa el *random forest* coinciden con las del análisis exploratorio: las
 noches, el destino (país, provincia y comunidad), el tipo de viaje, el transporte y el alojamiento.
 
-<!-- Pendiente: RMSE público del primer envío a Kaggle (ver submissions/registro.md). -->
+```{r modelos-kaggle}
+# RMSE público de Kaggle (submissions/registro.md): se copia a mano tras cada envío
+publico_baseline <- 243.98
+sd_rf <- mod_b$sd_folds[grepl("^Random Forest \\(euros", mod_b$modelo)]
+```
+
+**Primer envío a Kaggle.** El modelo de referencia, entrenado con todo el conjunto de entrenamiento,
+obtuvo un RMSE de **`r num(publico_baseline, 2)` €** en la clasificación pública, frente a
+`r num(mod_rmse("^Random Forest \\(euros"), 2)` € en validación cruzada. La diferencia
+(`r num(publico_baseline - mod_rmse("^Random Forest \\(euros"), 1)` €) es menor que la desviación
+entre *folds* (`r num(sd_rf, 1)` €): la clasificación pública usa solo la mitad del test, unos 750
+viajes, y con un gasto tan asimétrico unos pocos viajes caros mueven mucho el RMSE. Por eso las
+decisiones se toman con la validación cruzada y no persiguiendo la puntuación pública.
+
 <!-- Pendiente: comparación de modelos (fase 3) y elección de los envíos finales. -->
