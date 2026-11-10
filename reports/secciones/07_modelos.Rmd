@@ -7,6 +7,7 @@ mod_folds <- readRDS(here("data", "processed", "folds.rds"))
 mod_res   <- readRDS(here("data", "processed", "07_resultados.rds"))
 mod_b     <- mod_res$resumen
 mod_rmse  <- function(patron) mod_b$rmse_cv[str_detect(mod_b$modelo, patron)]
+mod_sd_b  <- mod_b$sd_folds[str_detect(mod_b$modelo, "^Random Forest \\(euros")]
 ```
 
 ## Estrategia de validación
@@ -39,6 +40,43 @@ mod_dat |>
 ```
 
 Los cinco *folds* tienen un tamaño y una distribución del gasto muy parecidos.
+
+### Por qué el RMSE, y por qué no el error en train
+
+La métrica de la competición es el RMSE: la raíz de la media de los errores al cuadrado. Al elevar
+al cuadrado, un error de 1.000 € pesa lo mismo que cien errores de 100 €, así que **el RMSE es muy
+sensible a los viajes caros**. Esto condiciona todo el proyecto: es la razón de mantener los
+*outliers* del gasto (sección 4), de descartar el logaritmo del gasto (más abajo) y de que la
+valoración final mire más allá del RMSE. Es también la métrica natural de un modelo que predice la
+media condicional, como hace un *random forest*.
+
+El error calculado sobre los mismos viajes con los que se ha entrenado el modelo (*in-sample*) no
+sirve para valorar nada: un modelo flexible puede aprenderse los datos casi de memoria y obtener un
+error minúsculo que no se repetirá con viajes nuevos (**sobreajuste**). Lo que importa es el error
+sobre viajes que el modelo no ha visto, y eso es lo que estima la validación cruzada. Por eso todas
+las cifras de este informe son de validación cruzada, salvo cuando se indica lo contrario.
+
+### Cómo se compara y se decide
+
+Todas las decisiones del proyecto (qué imputación, qué hacer con los *outliers*, qué
+hiperparámetros, qué variables nuevas) siguen la misma regla, para que sean comparables entre sí y
+se puedan defender:
+
+1. Las opciones se evalúan **con los mismos *folds* y el mismo modelo**, de modo que la única
+   diferencia entre dos cifras es la opción que se compara.
+2. **Un cambio solo se mantiene si baja el RMSE de validación cruzada.** Si no lo baja, se descarta
+   aunque "tenga sentido" (así cayeron el indicador de actividades faltantes en la sección 5 o los
+   pesos de Huber en la 4).
+3. Como los *folds* son los mismos, la comparación es **emparejada**: además de la diferencia media
+   se cuenta en cuántos de los cinco *folds* mejora. El RMSE varía unos `r num(mod_sd_b, 0)` € de un
+   *fold* a otro, así que una diferencia media de medio euro no significa nada; mejorar en los
+   cinco, sí.
+4. Entre opciones que difieren en **menos de 1 €** se prefiere la más simple: menos variables, menos
+   árboles.
+5. **La clasificación pública de Kaggle no se usa para decidir.** Se calcula con la mitad del test,
+   y unos pocos viajes caros la mueven más que cualquier decisión nuestra; además, ajustarse a ella
+   es ajustarse a una muestra concreta, no al problema. Solo sirve para comprobar que la validación
+   cruzada no engaña.
 
 ## Modelo de referencia (baseline)
 
@@ -140,9 +178,22 @@ variables nuevas se evalúan con el modelo ajustado y no con el baseline.
 
 ### Rejilla de hiperparámetros
 
+Los dos hiperparámetros que más influyen en un *random forest* son:
+
+- **`mtry`**, el número de variables candidatas que cada árbol considera en cada corte. Es lo que
+  hace que los árboles sean distintos entre sí: si todos pudieran mirar siempre todas las variables,
+  todos cortarían primero por las noches y después por el destino, y promediar árboles iguales no
+  gana nada. Pero si es demasiado pequeño, las variables buenas casi nunca están disponibles, como
+  acaba de verse.
+- **`min.node.size`**, el tamaño mínimo de hoja: el número de viajes a partir del cual un nodo deja
+  de dividirse. Con hoja 1, cada árbol puede afinar hasta aislar un solo viaje; con hoja 20, cada
+  predicción es la media de al menos 20 viajes, más estable pero más gruesa. Con un gasto tan
+  asimétrico, importa si el bosque puede aislar los viajes caros o los diluye con viajes normales.
+
 Se evaluaron por validación cruzada, con los mismos *folds* de siempre, todas las combinaciones de
-`mtry` (de 9 a las 88 variables, que equivale a *bagging*) y del tamaño mínimo de hoja
-`min.node.size` (de 1 a 20): hojas pequeñas permiten afinar más; grandes suavizan la predicción.
+`mtry` (de 9 a las 88 variables, que equivale a *bagging*) y de hoja mínima (1, 5, 10 y 20): una
+rejilla de 24 modelos. Se prueban todas las combinaciones, y no un parámetro cada vez, porque podrían
+interactuar (por ejemplo, que con más variables candidatas conviniera una hoja mayor).
 
 ```{r ajuste-rejilla, fig.cap = "RMSE de validación cruzada para cada combinación de mtry y tamaño mínimo de hoja (500 árboles)", fig.height = 3.5}
 aj$rejilla |>
@@ -209,12 +260,24 @@ val_y  <- val$tabla |> filter(str_starts(variable, "Gasto"))
 val_e  <- val$tabla |> filter(str_starts(variable, "Error"))
 val_a  <- val$tabla |> filter(str_starts(variable, "\\|Error"))
 val_c  <- val$contexto
+val_t  <- val$por_tramo
+val_caros   <- val_t |> slice_tail(n = 1)
+val_baratos <- val_t |> slice_head(n = 2)
+val_d  <- val$por_destino
 ```
 
-Para valorar un modelo de regresión no basta el RMSE: hay que compararlo en train y en test, y
-ponerlo en contexto con las estadísticas del gasto (`src/09_valoracion.R`). El modelo valorado es
-el que se usa en el último envío: el *random forest* ajustado con las variables de la sección 6.
-Como el test de Kaggle no tiene el gasto, el "test" se simula con la validación cruzada.
+Un RMSE por sí solo no dice si el modelo es bueno: hace falta saber **bueno comparado con qué**.
+Siguiendo lo visto en clase, el modelo se valora con tres preguntas (`src/09_valoracion.R`): ¿se
+parece el error en train al error en test?, ¿cómo de grande es el error frente a la variabilidad y
+la escala del gasto?, y ¿dónde y cómo se equivoca? El modelo valorado es el del último envío: el
+*random forest* ajustado con las variables de la sección 6.
+
+### Error en train y en test
+
+Como el test de Kaggle no tiene el gasto, el "test" se simula con la validación cruzada. Se añade
+una segunda estimación honesta que el propio bosque da gratis, el RMSE ***out-of-bag*** (OOB): cada
+árbol se entrena con una muestra con reemplazo de los viajes y deja fuera, de media, un tercio de
+ellos, así que cada viaje se puede predecir solo con los árboles que no lo usaron.
 
 ```{r valoracion-rmse}
 val$rmses |>
@@ -222,10 +285,20 @@ val$rmses |>
   kable(caption = "RMSE del modelo actual en train y en el test simulado", align = "lr")
 ```
 
-El RMSE *in-sample* (`r num(val_r("in-sample"), 1)` €) no sirve para evaluar: un *random forest*
-casi memoriza los viajes con los que se entrena. La cifra honesta es la de validación cruzada,
-**`r num(val_r("CV"), 1)` €** (entre `r num(min(val$por_fold$rmse), 0)` y
-`r num(max(val$por_fold$rmse), 0)` según el *fold*), y el RMSE *out-of-bag* la confirma.
+- El error *in-sample* es de `r num(val_r("in-sample"), 1)` € y el del test simulado de
+  **`r num(val_r("CV"), 1)` €**. La diferencia es el **sobreajuste** del bosque: con hojas de un solo
+  viaje, cada árbol casi memoriza su muestra. No es un problema en sí (lo que se promete es el error
+  fuera de muestra), pero es la razón por la que nunca se decide nada con el error en train.
+- La validación cruzada y el OOB coinciden (`r num(val_r("CV"), 1)` frente a
+  `r num(val_r("out-of-bag"), 1)` €): dos estimaciones distintas del error fuera de muestra que dicen
+  lo mismo, de modo que la cifra es fiable. Entre *folds* va de `r num(min(val$por_fold$rmse), 0)` a
+  `r num(max(val$por_fold$rmse), 0)` €, y eso da una idea de la incertidumbre: en un test de 1.500
+  viajes el RMSE puede moverse unos ±`r num(sd(val$por_fold$rmse), 0)` € solo según qué viajes
+  caros le hayan tocado. Es la escala con la que hay que leer la clasificación pública.
+- El modelo nulo, que predice siempre la media, da `r num(val_r("nulo"), 0)` €: el modelo reduce
+  ese error un `r pct(1 - val_r("CV") / val_r("nulo"), 0)`.
+
+### El error frente a la escala del gasto
 
 ```{r valoracion-estadisticas}
 val$tabla |>
@@ -235,20 +308,88 @@ val$tabla |>
         align = "lrrrrrrr")
 ```
 
-- **Frente a la variabilidad del gasto.** El RMSE es un `r pct(val_c$rmse_sd, 0)` de la desviación
-  típica del gasto, que es el RMSE del modelo nulo: el modelo explica el **`r pct(val_c$r2_cv, 1)`**
-  de la varianza fuera de muestra (R² de validación cruzada).
-- **Frente al gasto típico.** El RMSE equivale al `r pct(val_c$rmse_media, 0)` del gasto medio y al
-  `r pct(val_c$rmse_mediana, 0)` de la mediana. Parece mucho, pero el RMSE lo dominan los viajes
-  caros: el **error mediano es de `r num(val_a$mediana, 0)` €**, la mitad de los viajes se predice
-  con menos de `r num(val_c$abs_cuantiles[["50%"]], 0)` € de error y el 90 % con menos de
-  `r num(val_c$abs_cuantiles[["90%"]], 0)` €.
-- **Sin sesgo sistemático.** El error medio es de `r num(val_e$media, 1)` € y la mediana de
-  `r num(val_e$mediana, 1)` €: el modelo predice ligeramente por encima en los viajes típicos y muy
-  por debajo en los más caros. El peor caso es un viaje de `r num(val$peores$real[1], 0)` €
-  (`r val$peores$NPERNOC[1]` noches en España, `r tolower(as.character(val$peores$ALOJAPRIN[1]))`)
-  predicho en `r num(val$peores$pred[1], 0)` €. Ahí está el margen de mejora, y también el límite:
-  parte de ese gasto no se explica con las variables disponibles.
+- **Frente a la variabilidad del gasto (R²).** La desviación típica del gasto,
+  `r num(val_y$sd, 0)` €, es exactamente el RMSE del modelo nulo. El cociente RMSE / σ vale
+  `r num(val_c$rmse_sd, 2)`, y su cuadrado es la fracción de varianza que queda sin explicar: el
+  modelo **explica el `r pct(val_c$r2_cv, 1)` de la varianza del gasto fuera de muestra**. Es un R²
+  de validación cruzada; el de train sería mucho mayor y engañoso.
+- **Frente al gasto típico.** `r num(val_r("CV"), 0)` € de RMSE son el `r pct(val_c$rmse_media, 0)`
+  del gasto medio (`r num(val_y$media, 0)` €) y el `r pct(val_c$rmse_mediana, 0)` de la mediana
+  (`r num(val_y$mediana, 0)` €). Leído así parece un error grande, pero esa lectura engaña, por lo
+  que sigue.
+- **El RMSE no es el error típico.** La fila de |error| muestra que **la mitad de los viajes se
+  predice con menos de `r num(val_a$mediana, 0)` € de error** (un
+  `r pct(val_a$mediana / val_y$mediana, 0)` del gasto mediano) y el 90 % con menos de
+  `r num(val_c$abs_cuantiles[["90%"]], 0)` €. El RMSE, `r num(val_r("CV"), 0)` €, está muy por encima
+  del error mediano porque elevar al cuadrado hace que unos pocos errores enormes (el máximo es de
+  `r num(val_a$max, 0)` €) dominen la media. Para un viaje típico el modelo es bastante preciso; el
+  RMSE mide sobre todo lo que pasa con los viajes caros.
+- **Sin sesgo global.** El error medio es de `r num(val_e$media, 1)` €: el modelo no predice
+  sistemáticamente ni por encima ni por debajo. La mediana del error, `r num(val_e$mediana, 1)` €,
+  cuenta el matiz: en el viaje típico predice un poco por encima, y lo compensa quedándose muy corto
+  en los viajes caros.
+
+### Dónde se equivoca
+
+```{r valoracion-dispersion, fig.cap = "Gasto real frente a predicción fuera de fold (escala logarítmica). La diagonal es la predicción perfecta; por debajo de ella el modelo se queda corto.", fig.height = 3.8, out.width = "70%"}
+ggplot(val$oof, aes(real, pred)) +
+  geom_point(alpha = 0.15, size = 0.6) +
+  geom_abline(colour = "red", linetype = "dashed") +
+  scale_x_log10(labels = scales::label_number(big.mark = ".", decimal.mark = ",")) +
+  scale_y_log10(labels = scales::label_number(big.mark = ".", decimal.mark = ",")) +
+  labs(x = "Gasto real (€)", y = "Predicción (€)") +
+  theme_minimal()
+```
+
+La nube sigue la diagonal en casi todo el rango, pero en los gastos más altos los puntos quedan
+por debajo: **el modelo se queda corto en los viajes caros**. Es un comportamiento esperable en un
+*random forest*: su predicción es la media de los viajes parecidos que caen en cada hoja, y para un
+viaje excepcionalmente caro los viajes parecidos gastaron menos, así que la predicción se acerca a
+lo habitual (regresión a la media). Es también el precio de no haber eliminado ni recortado los
+gastos extremos (sección 4): la alternativa era bastante peor.
+
+```{r valoracion-tramos}
+val_t |>
+  transmute(`Tramo de gasto real` = as.character(tramo), Viajes = num(viajes, 0),
+            `Gasto medio (€)` = num(gasto_medio, 0), `RMSE (€)` = num(rmse, 0),
+            `Error medio (€)` = num(error_medio, 0), `Error mediano |e| (€)` = num(error_abs_mediano, 0),
+            `Parte del error cuadrático` = pct(parte_error, 0)) |>
+  kable(caption = "Error de validación cruzada según el gasto real del viaje", align = "lrrrrrr")
+```
+
+La tabla reparte el error por tramos del gasto real y concreta lo anterior:
+
+- En la mitad más barata de los viajes (menos de `r num(val_y$mediana, 0)` €) el RMSE es de
+  `r num(val_baratos$rmse[1], 0)` y `r num(val_baratos$rmse[2], 0)` €, y el error medio es negativo:
+  el modelo predice por encima. Son viajes cortos y cercanos cuyo gasto real es a veces casi nulo
+  (alojamiento en casa de familiares, sin transporte pagado), y el modelo no llega tan abajo.
+- **El 5 % de viajes más caros (más de `r num(val_c$p95, 0)` €) concentra el
+  `r pct(val_caros$parte_error, 0)` de todo el error cuadrático** con solo
+  `r num(val_caros$viajes, 0)` viajes; en ellos el modelo predice de media
+  `r num(abs(val_caros$error_medio), 0)` € por debajo. Dicho de otro modo: el RMSE global es, en su
+  mayor parte, el error de ese 5 %.
+- Por destino, los viajes al extranjero (`r num(val_d$viajes[val_d$destino == "Extranjero"], 0)`,
+  gasto medio `r num(val_d$gasto_medio[val_d$destino == "Extranjero"], 0)` €) tienen un RMSE de
+  `r num(val_d$rmse[val_d$destino == "Extranjero"], 0)` €, frente a
+  `r num(val_d$rmse[val_d$destino == "España"], 0)` € en España: más gasto y más variabilidad, pero
+  no un error relativo mayor.
+
+El peor caso ilustra el límite: un viaje de `r num(val$peores$real[1], 0)` €
+(`r val$peores$NPERNOC[1]` noches en España, `r tolower(as.character(val$peores$ALOJAPRIN[1]))`)
+predicho en `r num(val$peores$pred[1], 0)` €. Con las variables disponibles no hay nada que lo
+distinga de viajes que gastaron una cuarta parte; parte de ese gasto es, sencillamente, impredecible.
+
+### Lectura
+
+- **Fortalezas.** Explica el `r pct(val_c$r2_cv, 0)` de la varianza fuera de muestra; para el viaje
+  típico se equivoca en unas decenas de euros; no tiene sesgo global; y su error está bien estimado
+  (validación cruzada y OOB coinciden) y es estable entre *folds*.
+- **Límite.** Subestima los viajes caros, que son pocos pero dominan el RMSE. En parte es inherente
+  al método (promedia) y en parte a los datos (no hay precios, categoría del alojamiento más allá
+  de las estrellas, ni ingresos exactos).
+- **Qué se puede hacer.** En la comparación de modelos, probar métodos que extrapolen mejor en la
+  cola alta (como el *gradient boosting*) y combinar modelos; y evaluar siempre con esta misma
+  valoración, no solo con el RMSE global.
 
 <!-- Pendiente: RMSE público del segundo envío a Kaggle (ver submissions/registro.md). -->
 <!-- Pendiente: comparación de modelos (fase 3) y elección de los envíos finales. -->

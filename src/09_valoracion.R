@@ -71,17 +71,45 @@ contexto <- list(
 )
 contexto
 
-# 4. Los peores errores: ¿qué viajes falla? -----------------------------------------
-peores <- cv$oof |>
+# 4. ¿Dónde se equivoca? -----------------------------------------------------------------
+oof <- cv$oof |>
   mutate(error = real - pred) |>
+  left_join(train |> select(ID, NPERNOC, MIEMV, PAISDEST, ALOJAPRIN, PAQUETE, TIPOVIAJ),
+            by = "ID")
+
+# 4.1 Por tramo de gasto real: ¿qué parte del error cuadrático total aporta cada
+#     tramo? (el RMSE es la raíz de la media de error^2, así que unos pocos
+#     errores enormes pesan más que muchos pequeños).
+cortes <- quantile(y, c(0, .25, .5, .75, .95, 1))
+por_tramo <- oof |>
+  mutate(tramo = cut(real, cortes, include.lowest = TRUE,
+                     labels = c("25 % más baratos", "25-50 %", "50-75 %", "75-95 %", "5 % más caros"))) |>
+  group_by(tramo) |>
+  summarise(viajes = n(), gasto_medio = mean(real), rmse = rmse(real, pred),
+            error_medio = mean(error), error_abs_mediano = median(abs(error)),
+            error_cuadratico = sum(error^2)) |>
+  mutate(parte_error = error_cuadratico / sum(error_cuadratico))
+por_tramo
+
+# 4.2 Por destino: los viajes al extranjero son más caros y más variables.
+por_destino <- oof |>
+  mutate(destino = if_else(PAISDEST == "España", "España", "Extranjero")) |>
+  group_by(destino) |>
+  summarise(viajes = n(), gasto_medio = mean(real), rmse = rmse(real, pred),
+            error_medio = mean(error), error_abs_mediano = median(abs(error)))
+por_destino
+
+# 4.3 Los peores errores: viajes caros (gasto muy por encima de lo habitual para
+#     sus características) que el modelo predice en la zona típica.
+peores <- oof |>
   slice_max(abs(error), n = 5) |>
-  left_join(train |> select(ID, NPERNOC, MIEMV, PAISDEST, ALOJAPRIN, PAQUETE), by = "ID") |>
   select(real, pred, error, NPERNOC, MIEMV, PAISDEST, ALOJAPRIN, PAQUETE)
 peores
-# Son viajes caros (gasto real muy por encima de lo habitual para sus
-# características) que el modelo predice en la zona típica: el RMSE lo dominan.
+
+contexto$p95 <- unname(cortes[["95%"]])
 
 # 5. Guardar ---------------------------------------------------------------------------
 saveRDS(list(modelo = cv$nombre, rmses = rmses, por_fold = cv$por_fold, tabla = tabla,
-             contexto = contexto, peores = peores),
+             contexto = contexto, oof = oof |> select(ID, real, pred, error),
+             por_tramo = por_tramo, por_destino = por_destino, peores = peores),
         here("data", "processed", "09_resultados.rds"))
