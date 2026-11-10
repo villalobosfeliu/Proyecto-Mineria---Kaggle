@@ -8,3 +8,4 @@ Al final se eligen hasta 2 envíos: escoger por RMSE CV, no por el público.
 | Fecha | Quién | Fichero | Modelo / cambios | RMSE CV | RMSE público | Notas |
 |-------|-------|---------|------------------|---------|--------------|-------|
 | 2026-10-19 | Diego | 2026-10-13_baseline_rf.csv | Random Forest baseline (euros, 500 árboles, NA mínimos) | 222.77 | 243.98 | Primer envío. Modelo nulo (media): 558.07. Desv. entre folds: 24.3 |
+| 2026-11-10 | Diego | 2026-11-10_rf_ajustado.csv | RF ajustado por CV (mtry 60, hoja mín. 1, 500 árboles; datos imputados con missForest) | 187.29 | pendiente | Rejilla 6 mtry × 4 hojas (src/08_modelo_rf.R). Desv. entre folds: 17.0. OOB: 182.4 |

@@ -13,8 +13,11 @@
 #   - preparar_minimo()       tratamiento mínimo de NA para modelos que no los admiten
 #   - leer_folds()            folds fijos de validación cruzada (06_validacion.R)
 #   - evaluar_cv()            RMSE de validación cruzada de cualquier modelo
-#   - rf_baseline()           el modelo de referencia (07_baseline.R), para que
-#                             todas las fases evalúen sus cambios con el mismo
+#   - rf_baseline()           el modelo de referencia (07_baseline.R), con el que
+#                             el preprocesado evalúa sus cambios
+#   - rf_ajustado()           el mismo random forest con los hiperparámetros
+#                             elegidos por CV (08_modelo_rf.R), para la fase de
+#                             features y modelos
 #   - escribir_submission()   fichero CSV con el formato exacto de Kaggle
 # ==============================================================================
 
@@ -88,15 +91,30 @@ evaluar_cv <- function(datos_train, ajustar_predecir, nombre = "modelo",
 
 # Modelo de referencia (baseline) ------------------------------------------------
 # Random Forest con 500 árboles y parámetros por defecto (ver 07_baseline.R).
-# Cada fase (outliers, imputación, variables nuevas) compara sus alternativas
+# Las fases de preprocesado (outliers, imputación) comparan sus alternativas
 # con este mismo modelo: evaluar_cv(train, rf_baseline, "nombre").
 # Requiere datos sin NA (usar antes preparar_minimo()).
-rf_baseline <- function(entreno, nuevos) {
+# Los hiperparámetros se pueden cambiar (los usa 08_modelo_rf.R para ajustarlos);
+# NULL = valor por defecto de ranger (mtry = sqrt(p), min.node.size = 5).
+rf_baseline <- function(entreno, nuevos, mtry = NULL, min.node.size = NULL,
+                        num.trees = 500) {
   vars <- predictores(entreno)
   m <- ranger::ranger(x = entreno[vars], y = entreno$GASTOFI_TOTAL,
-                      num.trees = 500, respect.unordered.factors = "order",
+                      num.trees = num.trees, mtry = mtry, min.node.size = min.node.size,
+                      respect.unordered.factors = "order",
                       seed = SEMILLA, num.threads = HILOS, verbose = FALSE)
   predict(m, nuevos[vars], num.threads = HILOS)$predictions
+}
+
+# Random forest ajustado (08_modelo_rf.R) ------------------------------------------
+# Mismo modelo con los hiperparámetros elegidos por validación cruzada. A partir
+# de la fase de modelos es el que se usa para evaluar cualquier cambio (variables
+# nuevas, etc.): con mtry = 9 el baseline "premiaba" copias de NPERNOC solo porque
+# aumentaban la probabilidad de que las noches entraran en cada corte.
+RF_AJUSTADO <- list(mtry = 60, min.node.size = 1, num.trees = 500)  # ver 08_modelo_rf.R
+rf_ajustado <- function(entreno, nuevos) {
+  rf_baseline(entreno, nuevos, mtry = RF_AJUSTADO$mtry,
+              min.node.size = RF_AJUSTADO$min.node.size, num.trees = RF_AJUSTADO$num.trees)
 }
 
 # Fichero para Kaggle ------------------------------------------------------------
