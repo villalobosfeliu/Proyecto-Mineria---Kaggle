@@ -200,5 +200,54 @@ sino con qué frecuencia puede usar las mejores. Este modelo, `rf_ajustado()` en
 es la nueva referencia para la fase de selección de variables y para la comparación con otros
 métodos.
 
+## Valoración del modelo actual
+
+```{r valoracion-setup, include = FALSE}
+val    <- readRDS(here("data", "processed", "09_resultados.rds"))
+val_r  <- function(patron) val$rmses$rmse[str_detect(val$rmses$conjunto, patron)]
+val_y  <- val$tabla |> filter(str_starts(variable, "Gasto"))
+val_e  <- val$tabla |> filter(str_starts(variable, "Error"))
+val_a  <- val$tabla |> filter(str_starts(variable, "\\|Error"))
+val_c  <- val$contexto
+```
+
+Para valorar un modelo de regresión no basta el RMSE: hay que compararlo en train y en test, y
+ponerlo en contexto con las estadísticas del gasto (`src/09_valoracion.R`). El modelo valorado es
+el que se usa en el último envío: el *random forest* ajustado con las variables de la sección 6.
+Como el test de Kaggle no tiene el gasto, el "test" se simula con la validación cruzada.
+
+```{r valoracion-rmse}
+val$rmses |>
+  transmute(Conjunto = conjunto, `RMSE (€)` = num(rmse, 1)) |>
+  kable(caption = "RMSE del modelo actual en train y en el test simulado", align = "lr")
+```
+
+El RMSE *in-sample* (`r num(val_r("in-sample"), 1)` €) no sirve para evaluar: un *random forest*
+casi memoriza los viajes con los que se entrena. La cifra honesta es la de validación cruzada,
+**`r num(val_r("CV"), 1)` €** (entre `r num(min(val$por_fold$rmse), 0)` y
+`r num(max(val$por_fold$rmse), 0)` según el *fold*), y el RMSE *out-of-bag* la confirma.
+
+```{r valoracion-estadisticas}
+val$tabla |>
+  transmute(` ` = variable, Mínimo = num(min, 1), Q1 = num(Q1, 1), Mediana = num(mediana, 1),
+            Media = num(media, 1), Q3 = num(Q3, 1), Máximo = num(max, 1), `Desv. típica` = num(sd, 1)) |>
+  kable(caption = "Estadísticas del gasto en train y de los errores de validación cruzada (euros)",
+        align = "lrrrrrrr")
+```
+
+- **Frente a la variabilidad del gasto.** El RMSE es un `r pct(val_c$rmse_sd, 0)` de la desviación
+  típica del gasto, que es el RMSE del modelo nulo: el modelo explica el **`r pct(val_c$r2_cv, 1)`**
+  de la varianza fuera de muestra (R² de validación cruzada).
+- **Frente al gasto típico.** El RMSE equivale al `r pct(val_c$rmse_media, 0)` del gasto medio y al
+  `r pct(val_c$rmse_mediana, 0)` de la mediana. Parece mucho, pero el RMSE lo dominan los viajes
+  caros: el **error mediano es de `r num(val_a$mediana, 0)` €**, la mitad de los viajes se predice
+  con menos de `r num(val_c$abs_cuantiles[["50%"]], 0)` € de error y el 90 % con menos de
+  `r num(val_c$abs_cuantiles[["90%"]], 0)` €.
+- **Sin sesgo sistemático.** El error medio es de `r num(val_e$media, 1)` € y la mediana de
+  `r num(val_e$mediana, 1)` €: el modelo predice ligeramente por encima en los viajes típicos y muy
+  por debajo en los más caros. El peor caso es un viaje de `r num(max(val$peores$real), 0)` € predicho
+  en `r num(val$peores$pred[which.max(val$peores$real)], 0)` €. Ahí está el margen de mejora, y
+  también el límite: parte de ese gasto no se explica con las variables disponibles.
+
 <!-- Pendiente: RMSE público del segundo envío a Kaggle (ver submissions/registro.md). -->
 <!-- Pendiente: comparación de modelos (fase 3) y elección de los envíos finales. -->
