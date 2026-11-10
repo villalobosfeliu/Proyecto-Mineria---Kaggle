@@ -2,6 +2,133 @@
 
 ```{r features-setup, include = FALSE}
 source(here::here("reports", "comun.R"))  # para poder compilar la sección sola
+fea     <- readRDS(here("data", "processed", "05_resultados.rds"))
+fea_res <- fea$resumen
+fea_ind <- fea_res |> filter(variables %in% fea$candidatas)
+fea_con <- fea_res |> filter(!variables %in% fea$candidatas)
+fea_fila <- function(v) fea_ind |> filter(variables == v)
+fea_robustas <- fea_ind |> filter(diferencia < 0, folds_mejora == 5)
+fea_ruido    <- fea_ind |> filter(!variables %in% fea_robustas$variables)
 ```
 
-<!-- Transformaciones, nuevas variables y selección (filtros, wrappers, embedded). -->
+## Enfoque
+
+El laboratorio 5 distingue tres familias de selección de variables: *filter* (criterios
+estadísticos independientes del modelo), *wrapper* (evaluar subconjuntos con el propio modelo) y
+*embedded* (la selección la hace el modelo al entrenarse). Aquí (`src/05_features.R`) se combinan
+dos decisiones:
+
+- **No se eliminan variables a mano.** El análisis exploratorio encontró variables redundantes,
+  pero un *random forest* no se ve perjudicado por la redundancia y hace su propia selección
+  *embedded* (la importancia de la sección 7 lo muestra). Se mantienen todas y se deja que el
+  modelo decida, como se acordó en la revisión con el profesor. Un filtro de correlación tampoco
+  tendría mucho sentido con `r num(length(predictores(readRDS(here("data", "processed", "04_datos.rds")))), 0)`
+  predictores casi todos categóricos.
+- **Las variables nuevas se evalúan con un *wrapper*.** Cada candidata se añade por separado a
+  los datos de la sección 5 y se mide el RMSE de validación cruzada con el *random forest*
+  ajustado de la sección 7, con los mismos *folds* de siempre. Después se prueban en conjunto.
+
+Dos detalles de método importan. Primero, **se usa el modelo ajustado y no el baseline**: con
+`mtry` = 9, cualquier copia de las noches (logaritmo, tramos) "mejoraba" el baseline entre 12 y
+18 € solo porque aumentaba la probabilidad de que las noches entraran en cada corte (sección 7);
+con `mtry` = 60 ese efecto casi desaparece y lo que se mide es la información que aporta la
+variable. Segundo, como los *folds* son los mismos, la comparación entre dos opciones es
+**emparejada**: además de la diferencia media se cuenta en cuántos de los 5 *folds* mejora la
+variable. Con una desviación de `r num(fea_res$sd_folds[1], 0)` € entre *folds*, una diferencia
+media de 0,3 € no distingue nada; mejorar en los cinco sí es una señal.
+
+## Variables candidatas
+
+Las candidatas proceden del borrador de creación de variables de Lluc, más tres del equipo.
+Ninguna usa el gasto, de modo que se calculan igual en train y en test.
+
+| Variable | Origen | Qué mide |
+|---|---|---|
+| `LOG_NPERNOC` | Lluc | Logaritmo del número de noches |
+| `TRAMO_NOCHES` | Lluc | Duración en tramos: 1-3, 4-7, 8-14 y 15 o más noches |
+| `N_ACTIVIDADES` | Lluc | Número de actividades realizadas (respuestas "Sí" en las 26 `ACTI_*`) |
+| `MISMA_CCAA` | Lluc | Si el destino está en la misma comunidad autónoma de residencia |
+| `VIAJA_CON_MENORES` | Lluc | Si viaja algún menor de 15 años |
+| `PROP_MENORES` | Lluc | Proporción de menores entre las personas que viajan |
+| `N_PARTIDAS_GASTO` | Lluc | Número de partidas con gasto (indicadores Sí/No `GASTO_*`, no importes) |
+| `PERSONA_NOCHES` | Equipo | Personas × noches |
+| `EXTRANJERO` | Equipo | Si el destino está fuera de España |
+| `NA_ACTIVIDADES` | Equipo | Si faltaba la sección de actividades antes de imputar (sección 5) |
+| `FREC_PROVDEST` | Equipo | Número de viajes del conjunto de datos a esa provincia de destino |
+
+## Evaluación una a una
+
+```{r features-individual}
+fea_ind |>
+  arrange(diferencia) |>
+  transmute(Variable = paste0("`", variables, "`"),
+            `RMSE CV (€)` = num(rmse_cv, 2),
+            `Diferencia (€)` = num(diferencia, 2),
+            `Folds en que mejora (de 5)` = folds_mejora) |>
+  kable(caption = paste0("Cada variable añadida por separado al random forest ajustado (referencia: ",
+                         num(fea$rmse_ref, 2), " €)"),
+        align = "lrrr")
+```
+
+Solo `r nrow(fea_robustas)` variables mejoran el modelo de forma consistente, en los cinco
+*folds*:
+
+- **`MISMA_CCAA`** es la que más aporta (`r num(fea_fila("MISMA_CCAA")$diferencia, 1)` €). Tiene
+  sentido: un viaje dentro de la propia comunidad suele ser corto, sin transporte caro y a menudo
+  a una segunda residencia o casa de familiares. El bosque podía deducirlo cruzando
+  `CCAADEST` y `CCAA_RESIDENCIA`, dos factores de 19 y 20 niveles, pero necesita muchos cortes
+  para ello; la variable se lo da hecho.
+- **`LOG_NPERNOC`** y **`TRAMO_NOCHES`** (`r num(fea_fila("LOG_NPERNOC")$diferencia, 1)` y
+  `r num(fea_fila("TRAMO_NOCHES")$diferencia, 1)` €). Son transformaciones de `NPERNOC`, así que no
+  contienen información nueva; la mejora es mucho menor que con el baseline, pero sigue siendo
+  consistente. Lo más probable es que quede algo del efecto de `mtry` (las noches son candidatas en
+  más cortes) y que los tramos faciliten al árbol agrupar estancias parecidas.
+
+Las otras `r nrow(fea_ruido)` quedan entre
+`r num(min(fea_ruido$diferencia), 1)` y `r num(max(fea_ruido$diferencia), 1)` € y mejoran en 1, 2 o
+3 *folds*: por separado, ninguna se distingue del ruido. El bosque ya extrae casi toda esa
+información (número de actividades, partidas de gasto, frecuencia del destino) de las variables
+originales.
+
+## Conjuntos y decisión
+
+```{r features-conjuntos}
+fea_con |>
+  mutate(n_vars = map_int(variables, \(v) if (v %in% names(fea$conjuntos)) length(fea$conjuntos[[v]]) else 0L)) |>
+  transmute(Opción = variables, `Variables nuevas` = n_vars,
+            `RMSE CV (€)` = num(rmse_cv, 2),
+            `Desviación entre folds` = num(sd_folds, 1),
+            `Diferencia (€)` = if_else(diferencia == 0, "—", num(diferencia, 2)),
+            `Folds en que mejora` = if_else(diferencia == 0, "—", as.character(folds_mejora))) |>
+  kable(caption = "Conjuntos de variables nuevas frente a la referencia", align = "lrrrrr")
+```
+
+La regla de decisión fue la del equipo, con un matiz de parsimonia: el menor RMSE de validación
+cruzada marca el mejor valor, y se elige **la opción con menos variables que quede a menos de 1 €
+de ese valor**, la misma tolerancia que se usó para el número de árboles. Por debajo de 1 € las
+opciones no se distinguen, y entre indistinguibles se prefiere la más simple.
+
+```{r features-decision, include = FALSE}
+fea_mejora <- fea$rmse_ref - fea$rmse_final
+fea_rob    <- fea_con |> filter(str_starts(variables, "Robustas"))
+fea_med    <- fea_con |> filter(str_starts(variables, "Las que mejoran"))
+```
+
+Las tres variables robustas juntas bajan el RMSE a `r num(fea_rob$rmse_cv, 2)` €; añadir las
+otras `r nrow(fea_ruido)` lo baja `r num(fea_rob$rmse_cv - fea_med$rmse_cv, 2)` € más, hasta
+`r num(fea_med$rmse_cv, 2)` €. Por separado eran indistinguibles del ruido, pero sus pequeñas
+aportaciones se suman y, de nuevo, la mejora se da en los cinco *folds*; como la diferencia
+supera el margen de 1 €, se mantienen.
+
+Resultado: **`r fea$elegida`**, con `r length(fea$vars_finales)` variables nuevas
+(`r paste0("\x60", fea$vars_finales, "\x60", collapse = ", ")`). El RMSE de validación cruzada pasa de
+`r num(fea$rmse_ref, 2)` a **`r num(fea$rmse_final, 2)` €** (`r num(fea_mejora, 1)` € menos, un
+`r pct(fea_mejora / fea$rmse_ref)`). Es una ganancia modesta comparada con la del ajuste de
+hiperparámetros, lo esperable cuando el modelo ya es capaz de construir por sí mismo casi todas
+las interacciones: la creación de variables ayuda sobre todo a los modelos que no pueden hacerlo
+(regresión lineal, kNN), que se comparan en la sección 7.
+
+Estas variables se añaden a los datos (`05_datos.rds`), con los que se entrena el modelo que se
+envió a Kaggle (`submissions/registro.md`).
+
+<!-- Pendiente: RMSE público del envío con variables nuevas (ver submissions/registro.md). -->
