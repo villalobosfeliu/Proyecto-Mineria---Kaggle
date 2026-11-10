@@ -98,4 +98,107 @@ entre *folds* (`r num(sd_rf, 1)` €): la clasificación pública usa solo la mi
 viajes, y con un gasto tan asimétrico unos pocos viajes caros mueven mucho el RMSE. Por eso las
 decisiones se toman con la validación cruzada y no persiguiendo la puntuación pública.
 
+## Ajuste del random forest
+
+```{r ajuste-setup, include = FALSE}
+aj      <- readRDS(here("data", "processed", "08_resultados.rds"))
+aj_base <- aj$pista$rmse_cv[1]                      # baseline sobre los datos imputados
+aj_sd_b <- aj$pista$sd_folds[1]
+aj_fila <- function(i) aj$pista[i, ]
+```
+
+El modelo de referencia usa los hiperparámetros por defecto de `ranger`. Como se vio en la clase 4,
+los hiperparámetros no se eligen a ojo ni con el test, sino con validación cruzada. Antes de
+compararlo con otros métodos, se ajustó el propio *random forest* (`src/08_modelo_rf.R`), y el
+resultado cambió la escala del problema.
+
+### La pista: una copia de las noches "mejora" el modelo
+
+Al empezar a probar variables nuevas apareció algo que no cuadraba: añadir `log(NPERNOC)` como
+columna adicional bajaba el RMSE del baseline de `r num(aj_base, 2)` a `r num(aj_fila(2)$rmse_cv, 2)` €.
+Un árbol de decisión es invariante a transformaciones monótonas, de modo que esa columna no contiene
+ninguna información que el bosque no tuviera ya. La explicación está en cómo funciona el *random
+forest*: en cada corte de cada árbol no se consideran todas las variables, sino un subconjunto
+aleatorio de tamaño `mtry`, que por defecto es la raíz cuadrada del número de predictores: 9 de 88.
+Con ese valor, las noches, con diferencia la variable más importante, solo son candidatas en uno de
+cada diez cortes; en el resto el árbol tiene que conformarse con una variable peor. Duplicar la
+columna no añade información: duplica la probabilidad de que entre en el sorteo.
+
+Si esa explicación es correcta, subir `mtry` tiene que ganar más que añadir la copia. Y así es:
+
+```{r ajuste-pista}
+aj$pista |>
+  transmute(Modelo = modelo, `RMSE CV (€)` = num(rmse_cv, 2),
+            `Desviación entre folds` = num(sd_folds, 1)) |>
+  kable(caption = "Efecto de duplicar la información de NPERNOC frente a subir mtry (500 árboles)",
+        align = "lrr")
+```
+
+Esto tiene una consecuencia metodológica: **con el baseline por defecto, cualquier variable derivada
+de las noches parecería una buena idea** aunque no aporte nada. Por eso, a partir de aquí, las
+variables nuevas se evalúan con el modelo ajustado y no con el baseline.
+
+### Rejilla de hiperparámetros
+
+Se evaluaron por validación cruzada, con los mismos *folds* de siempre, todas las combinaciones de
+`mtry` (de 9 a las 88 variables, que equivale a *bagging*) y del tamaño mínimo de hoja
+`min.node.size` (de 1 a 20): hojas pequeñas permiten afinar más; grandes suavizan la predicción.
+
+```{r ajuste-rejilla, fig.cap = "RMSE de validación cruzada para cada combinación de mtry y tamaño mínimo de hoja (500 árboles)", fig.height = 3.5}
+aj$rejilla |>
+  ggplot(aes(mtry, rmse_cv, colour = factor(min_node))) +
+  geom_line() + geom_point() +
+  scale_x_continuous(breaks = unique(aj$rejilla$mtry)) +
+  labs(x = "mtry (variables candidatas en cada corte)", y = "RMSE CV (€)",
+       colour = "Hoja mínima") +
+  theme_minimal()
+```
+
+```{r ajuste-mejores}
+aj$rejilla |>
+  arrange(rmse_cv) |>
+  slice_head(n = 6) |>
+  transmute(mtry, `Hoja mínima` = min_node, `RMSE CV (€)` = num(rmse_cv, 2),
+            `Desviación entre folds` = num(sd_folds, 1)) |>
+  kable(caption = "Las seis mejores combinaciones de la rejilla", align = "rrrr")
+```
+
+La mejor combinación es `mtry` = `r aj$elegido$mtry` con hoja mínima `r aj$elegido$min_node`. Con
+ella se probó también aumentar el número de árboles (más árboles nunca empeoran un *random forest*,
+solo reducen la varianza a cambio de tiempo); se fijó el criterio de pasar de 500 solo si la mejora
+superaba 1 €:
+
+```{r ajuste-arboles}
+aj$arboles |>
+  transmute(Árboles = num_trees, `RMSE CV (€)` = num(rmse_cv, 2),
+            `Desviación entre folds` = num(sd_folds, 1)) |>
+  kable(caption = "Número de árboles con la mejor combinación de mtry y hoja mínima", align = "rrr")
+```
+
+### Resultado
+
+El *random forest* ajustado (`mtry` = `r aj$elegido$mtry`, hoja mínima `r aj$elegido$min_node`,
+`r aj$elegido$num_trees` árboles) obtiene un RMSE de validación cruzada de
+**`r num(aj$cv_final$rmse, 2)` €**, frente a los `r num(aj_base, 2)` € del baseline: una mejora del
+`r pct(1 - aj$cv_final$rmse / aj_base)` sin cambiar los datos ni el algoritmo, solo dos
+hiperparámetros. Además es un modelo más estable: la desviación del RMSE entre *folds* pasa de
+`r num(aj_sd_b, 1)` a `r num(aj$cv_final$rmse_sd, 1)` €. El RMSE *out-of-bag* del modelo final
+entrenado con todo train, `r num(aj$rmse_oob, 2)` €, coincide con el de validación cruzada, lo que
+confirma que la estimación es coherente.
+
+```{r ajuste-importancia}
+aj$importancia |>
+  slice_head(n = 10) |>
+  transmute(Puesto = puesto, Variable = paste0("`", variable, "`"),
+            `Puesto en el baseline` = puesto_baseline) |>
+  kable(caption = "Las diez variables más importantes del modelo ajustado y su puesto en el baseline",
+        align = "rlr")
+```
+
+Las variables importantes son las mismas que en el baseline; lo que cambia no es qué usa el bosque,
+sino con qué frecuencia puede usar las mejores. Este modelo, `rf_ajustado()` en `00_funciones.R`,
+es la nueva referencia para la fase de selección de variables y para la comparación con otros
+métodos.
+
+<!-- Pendiente: RMSE público del segundo envío a Kaggle (ver submissions/registro.md). -->
 <!-- Pendiente: comparación de modelos (fase 3) y elección de los envíos finales. -->
