@@ -95,7 +95,9 @@ Son, por tanto, **sucesos raros pero reales**.
 ## Detección multivariante
 
 Como se vio en la clase 4, la detección univariante no implica la multivariante: un viaje puede ser
-normal en cada variable y raro en la combinación.
+normal en cada variable y raro en la combinación. Los dos métodos se ajustan solo con los viajes de
+train y después se aplican a todos, de modo que lo que se considera "normal" no depende del test,
+igual que ocurrirá con el modelo.
 
 - **Distancia de Mahalanobis** con el umbral χ²(0,99; p) de la clase 4, sobre las variables
   numéricas (las noches en logaritmo, porque la distancia supone datos aproximadamente normales).
@@ -140,17 +142,55 @@ out_res$decision |>
 **No se encontró ningún error, así que no se modifica ni se elimina ningún valor.** Todos los
 *outliers* son sucesos raros pero reales.
 
-Queda por decidir cómo tratar en el modelo los **gastos extremos**, que pesan mucho en el RMSE. La
-clase 4 propone cuatro opciones, que se compararán con validación cruzada en la fase de modelos.
-Para ello, el script guarda por cada viaje los indicadores de cada método y un peso
-(`03_outliers.rds`):
+## ¿Mejora el modelo si se tratan los gastos extremos?
 
-| Opción (clase 4) | Cómo se aplicaría | Estado |
-|---|---|---|
-| 1. Eliminar | Quitar de train los gastos extremos (nunca de test) | Pendiente |
-| 2. Ponderar | Pesos de Huber: peso = mín(1; 3 / \|residuo\|), entre `r num(out_res$residuos$peso_min, 2)` y 1 | Pendiente |
-| 3. Estimación robusta | Modelar el logaritmo del gasto | Probada: **empeora** el RMSE (`r num(out_b$rmse_cv[str_detect(out_b$modelo, "log")], 1)` € frente a `r num(out_b$rmse_cv[str_detect(out_b$modelo, "^Random Forest \\(euros")], 1)` €; sección 7) |
-| 4. Declararlos NA | Solo para errores | No aplica: no hay errores |
+Queda la pregunta de qué hacer con los **gastos extremos**, que pesan mucho en el RMSE. La clase 4
+propone cuatro opciones: eliminar, ponderar, estimación robusta y declararlos NA (que aquí no
+aplica, porque no hay errores). En lugar de decidirlo a priori, se aplicó la regla del equipo:
+**un cambio solo se mantiene si baja el RMSE de validación cruzada** del modelo de referencia, con
+los mismos *folds* de todas las fases. Cada opción modifica únicamente los viajes con los que se
+entrena en cada vuelta; los viajes que se evalúan, y el test, no se tocan nunca. Para ello el script
+guarda por cada viaje los indicadores de cada método y un peso de Huber,
+peso = mín(1; 3 / |residuo|), entre `r num(out_res$residuos$peso_min, 2)` y 1 (`03_outliers.rds`).
+
+```{r outliers-opciones}
+out_res$opciones |>
+  transmute(Opción = opcion, `RMSE CV (€)` = num(rmse_cv, 2),
+            `Desviación entre folds` = num(sd_folds, 1),
+            `Diferencia (€)` = if_else(diferencia == 0, "—", num(diferencia, 1))) |>
+  kable(caption = "Efecto de cada tratamiento de los outliers del gasto en el modelo de referencia",
+        align = "lrrr")
+```
+
+A estas opciones se suma la otra estimación robusta de la clase 4, modelar el logaritmo del gasto,
+que se compara en la sección 7: también empeora
+(`r num(out_b$rmse_cv[str_detect(out_b$modelo, "log")], 1)` € frente a
+`r num(out_b$rmse_cv[str_detect(out_b$modelo, "^Random Forest \\(euros")], 1)` €).
+
+```{r outliers-opciones-cifras}
+out_op <- out_res$opciones
+out_op_dif <- function(patron) out_op$diferencia[str_detect(out_op$opcion, patron)]
+```
+
+**Ninguna opción mejora la referencia:**
+
+- **Eliminar o recortar los gastos extremos empeora mucho el modelo**: quitar los gastos extremos
+  de Tukey suma `r num(out_op_dif("gastos extremos"), 0)` € al RMSE, y winsorizarlos,
+  `r num(out_op_dif("winsorizado"), 0)` €. El modelo deja de ver viajes caros reales y, como el test
+  también los tiene, los predice muy por debajo. Es la confirmación empírica de que esos viajes no
+  son errores ni otra población: son parte de lo que hay que predecir.
+- **Ponderar con los pesos de Huber** cambia el RMSE `r num(out_op_dif("Huber"), 1)` €, dentro del
+  ruido entre *folds*.
+- **Modelar el gasto por noche** y multiplicar por las noches al predecir empeora
+  `r num(out_op_dif("por noche"), 0)` €: el gasto por noche va de
+  `r num(out_res$gasto_noche[1], 1)` a `r num(out_res$gasto_noche[3], 0)` €, y al multiplicar,
+  cualquier error se amplifica en las estancias largas.
+
+**Decisión final: se mantienen todos los viajes tal cual, sin pesos ni recortes.** Esta
+comparación responde también a una duda planteada en la revisión con el profesor: si los valores
+atípicos deberían detectarse después de imputar. Como la detección no modifica ningún valor y la
+imputación afecta a muy pocos viajes, el orden no cambia nada; la sección 5 lo comprueba
+repitiendo la detección con los datos imputados.
 
 Los indicadores que usan el gasto (outliers del gasto, residuos y pesos) **no pueden usarse como
 predictores**, porque sería usar la variable objetivo para predecirla. Por eso se guardan en un

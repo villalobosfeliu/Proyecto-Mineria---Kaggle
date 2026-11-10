@@ -14,8 +14,10 @@
 #   2. Diagnóstico: cantidad, patrones y mecanismo (MCAR / MAR / MNAR).
 #   3. Seis métodos de imputación.
 #   4. Comparación: precisión con datos enmascarados, distribuciones antes /
-#      después y efecto en el RMSE de validación cruzada.
-#   5. Decisión y guardado.
+#      después, coherencia y efecto en el RMSE de validación cruzada.
+#   5. Decisión y comprobaciones posteriores (valores observados intactos,
+#      distribución de la satisfacción, outliers con los datos imputados).
+#   6. Guardado.
 #
 # Tiempo de ejecución: unos 7 minutos (cada método se ejecuta dos veces: con los
 # datos enmascarados y con los reales; missForest y MICE son los más lentos).
@@ -275,6 +277,19 @@ precision
 imputados <- map(metodos, \(f) restaurar_estructurales(f(X)))
 stopifnot(all(map_lgl(imputados, \(Xi) sum(is.na(Xi)) == sum(estructural))))
 
+# Comprobación (propuesta por Lluc): ningún valor OBSERVADO cambia al imputar.
+# Los métodos devuelven la tabla completa, así que un error al reconstruir los
+# NA estructurales podría pisar datos reales sin que nadie lo notara.
+observados <- !is.na(X)
+for (nombre in names(imputados)) {
+  for (v in names(X)) {
+    if (!identical(as.character(X[[v]][observados[, v]]),
+                   as.character(imputados[[nombre]][[v]][observados[, v]]))) {
+      stop("La imputación ", nombre, " alteró valores observados de ", v)
+    }
+  }
+}
+
 # 4.3 Distribuciones antes / después (clase 3, actividad 2 "comparison before vs
 # after"): ¿se parecen los valores imputados a los observados? Y coherencia:
 # imputar "No aplica" en una pregunta que sí aplica a ese viaje es imposible.
@@ -308,6 +323,11 @@ distribucion
 # 4.4 Efecto en el modelo: RMSE de CV con el baseline (rf_baseline) para cada
 # imputación. Con solo un 3,4 % de viajes afectados, las diferencias serán
 # pequeñas: el criterio principal es la precisión de 4.1.
+# Nota: se imputa una vez con todos los datos y después se valida por folds. No
+# hay fuga del objetivo (la imputación no usa el gasto); lo único que pasa de un
+# fold a otro son predictores, que en el test también se conocen (imputación
+# "transductiva"). Lo estricto sería imputar dentro de cada fold; con un 3,4 %
+# de viajes afectados y diferencias de 1 € entre métodos no cambiaría nada.
 con_imputacion <- function(Xi) {
   d <- datos
   d[names(Xi)] <- Xi
@@ -331,11 +351,17 @@ resumen <- precision |>
   arrange(error_eq_acti)
 resumen
 
-# Criterio: menor ERROR EQUILIBRADO al imputar las actividades, que son la gran
-# mayoría de los NA (234 viajes x 26 variables). El resto de columnas sirven
-# para comprobar que el elegido también es razonable en la valoración, la
-# distribución, la coherencia y el RMSE de CV.
-mejor <- resumen$metodo[1]
+# Criterio en dos pasos:
+#   a) Coherencia (criterio eliminatorio, propuesto por Lluc): se descartan los
+#      métodos que imputan alguna categoría imposible ("No aplica" en una
+#      pregunta que sí se hizo).
+#   b) Entre los coherentes, menor ERROR EQUILIBRADO al imputar las actividades,
+#      que son la gran mayoría de los NA (234 viajes x 26 variables). El resto
+#      de columnas sirven para comprobar que el elegido también es razonable en
+#      la valoración, la distribución y el RMSE de CV.
+coherentes <- resumen |> filter(imposibles == 0)
+stopifnot(nrow(coherentes) > 0)
+mejor <- coherentes$metodo[1]
 mejor  # missForest
 
 datos_final <- datos
@@ -356,6 +382,45 @@ if (cv_indicador$rmse < cv_metodos[[mejor]]$rmse) datos_final <- con_indicador
 # Comprobación: los únicos NA que quedan son los estructurales de GRADO_SATISF
 stopifnot(sum(is.na(datos_final |> select(-GASTOFI_TOTAL))) == sum(estructural))
 
+# 5.1 Después de imputar: la satisfacción y los outliers ------------------------
+# a) Distribución de GRADO_SATISF, valores observados frente a los imputados
+#    (clase 3, "comparison before vs after"). Se guardan para el informe.
+satisf <- list(
+  observados = X$GRADO_SATISF[!is.na(X$GRADO_SATISF)],
+  imputados  = datos_final$GRADO_SATISF[na_reales[, "GRADO_SATISF"]]
+)
+map(satisf, summary)
+
+# b) ¿Cambia la detección de outliers con los datos imputados? (sugerencia del
+#    profesor: hacer los outliers después de imputar). Los recuentos
+#    univariantes y Mahalanobis de 03 no pueden cambiar: usan variables numéricas
+#    que no se imputan (la única numérica imputada, GRADO_SATISF, es una escala
+#    acotada que no se revisa). El único método que ve las variables imputadas es
+#    el Isolation Forest, así que se repite con la misma configuración que en 03
+#    y se compara qué viajes quedan en el 1 % más anómalo.
+library(solitude)
+X_iso <- preparar_minimo(datos_final) |> select(all_of(predictores(datos_final)))
+iso <- isolationForest$new(sample_size = 256, num_trees = 500, seed = 2026,
+                           respect_unordered_factors = "order")
+suppressWarnings(iso$fit(X_iso[datos_final$set == "train", ]))
+score_post <- iso$predict(X_iso)$anomaly_score
+corte_post <- quantile(score_post[datos_final$set == "train"], 0.99)
+out_03 <- readRDS(here("data", "processed", "03_outliers.rds"))
+out_03 <- out_03[match(datos_final$ID, out_03$ID), ]
+post_imputacion <- tibble(
+  antes       = sum(out_03$out_iforest),
+  despues     = sum(score_post >= corte_post),
+  comunes     = sum(out_03$out_iforest & score_post >= corte_post),
+  con_na_real = sum(rowSums(na_reales) > 0 & score_post >= corte_post),
+  max_antes   = max(out_03$out_iforest_score),
+  max_despues = max(score_post)
+)
+post_imputacion
+# La mayoría de los viajes marcados coinciden (los que entran o salen están en
+# el borde del 1 % y el método es aleatorio) y casi ninguno de los marcados
+# tenía NA reales: imputar no es lo que hace raro a un viaje. La decisión de 03
+# (mantener todo) se sostiene con los datos imputados.
+
 # 6. Guardar ------------------------------------------------------------------
 saveRDS(datos_final, here("data", "processed", "04_datos.rds"))
 
@@ -370,7 +435,10 @@ saveRDS(
                           rmse_cv = c(map_dbl(cv_metodos, "rmse"), cv_indicador$rmse),
                           sd_folds = c(map_dbl(cv_metodos, "rmse_sd"), cv_indicador$rmse_sd)),
     mejor        = mejor,
-    oob_missforest = oob_missforest
+    coherentes   = coherentes$metodo,
+    oob_missforest = oob_missforest,
+    satisf       = satisf,
+    post_imputacion = post_imputacion
   ),
   here("data", "processed", "04_resultados.rds")
 )
