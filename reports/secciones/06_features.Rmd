@@ -131,4 +131,41 @@ las interacciones: la creación de variables ayuda sobre todo a los modelos que 
 Estas variables se añaden a los datos (`05_datos.rds`), con los que se entrena el modelo que se
 envió a Kaggle (`submissions/registro.md`).
 
+## ¿Y quedarse solo con las variables importantes?
+
+```{r features-embedded-setup, include = FALSE}
+emb <- readRDS(here("data", "processed", "05b_resultados.rds"))
+emb_t <- emb$embedded
+emb_mejor_sub <- emb_t |> filter(variables < max(variables)) |> slice_min(rmse_cv, n = 1)
+emb_top5 <- names(emb$top10_folds)[emb$top10_folds == 5]
+```
+
+La pregunta inversa también hay que responderla: si el bosque usa sobre todo una docena de
+variables (sección 7), ¿no sería mejor entrenarlo solo con ellas? Es la selección ***embedded***
+del laboratorio 5.2.3: la importancia que calcula el propio modelo sirve de criterio para quedarse
+con las mejores. Se probó (`src/05b_seleccion_embedded.R`) con las 10, 20, 30 y 50 variables más
+importantes. Dos precauciones: la importancia se calcula **dentro de cada *fold***, solo con los
+viajes de entrenamiento de esa vuelta, porque si se calculara con todo train la selección habría
+visto los viajes que después se evalúan; y `mtry` se reduce en la misma proporción que el número de
+variables, para no mezclar dos efectos.
+
+```{r features-embedded}
+emb_t |>
+  transmute(Modelo = modelo, Variables = variables, `RMSE CV (€)` = num(rmse_cv, 2),
+            `Desviación entre folds` = num(sd_folds, 1),
+            `Diferencia (€)` = if_else(diferencia == 0, "—", num(diferencia, 2)),
+            `Folds en que mejora` = if_else(is.na(folds_mejora), "—", as.character(folds_mejora))) |>
+  kable(caption = "Random forest entrenado solo con las variables más importantes de cada fold",
+        align = "lrrrrr")
+```
+
+Ninguna versión reducida mejora el modelo completo, y la curva es clara: cuantas menos variables,
+peor, desde `r num(emb_mejor_sub$rmse_cv, 1)` € con `r emb_mejor_sub$variables` variables hasta
+`r num(max(emb_t$rmse_cv), 1)` € con 10. Las variables "poco importantes" aportan poco cada una,
+pero no nada, y el bosque no se ve perjudicado por llevarlas: las ignora cuando no sirven. Es la
+confirmación empírica del criterio acordado con el profesor, mantener todos los predictores y
+dejar que el modelo decida, y coincide con lo visto en la tabla anterior, donde las siete variables
+individualmente "ruidosas" sumaban casi 2 € juntas. La selección sí tiene un valor descriptivo: las
+variables que están en el top 10 de los cinco *folds* son `r paste0("\x60", emb_top5, "\x60", collapse = ", ")`.
+
 <!-- Pendiente: RMSE público del envío con variables nuevas (ver submissions/registro.md). -->
