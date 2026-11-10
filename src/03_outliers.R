@@ -2,10 +2,9 @@
 # 03_outliers.R - Detección y tratamiento de valores atípicos
 # Proyecto: ETR Travel Spending Prediction (Grupo 4)
 #
-# Entrada: data/processed/02_datos.rds
+# Entrada: data/processed/02_datos.rds, data/processed/folds.rds (apartado 7)
 # Salida:  data/processed/03_datos.rds     (mismos datos: no se modifica ningún valor)
-#          data/processed/03_outliers.rds  (indicadores y pesos por ID para la fase
-#                                           de modelos)
+#          data/processed/03_outliers.rds  (indicadores y pesos por ID)
 #
 # Basado en la clase 4 (Preprocessing II) y en el lab "Advanced Preprocessing",
 # apartado 3 (02_deteccioOutliers.R):
@@ -14,15 +13,18 @@
 #   3. Detección multivariante: Mahalanobis + chi-cuadrado e Isolation Forest.
 #   4. Outliers del gasto condicionados a las características (residuos).
 #   5. Diagnóstico de la causa y decisión de tratamiento.
+#   6. Indicadores por viaje (para filtrar o ponderar el entrenamiento).
+#   7. ¿Mejora el modelo si se tratan los outliers del gasto? Comparación por CV.
 #
 # Definición (Hawkins, clase 4): un outlier es una observación tan distinta del
 # resto que hace sospechar que la ha generado otro mecanismo. Antes de tratar un
 # outlier hay que saber POR QUÉ lo es (informe técnico, fase IV): un error se
 # corrige o se pasa a NA; un suceso raro pero real se mantiene y se documenta.
+#
+# Tiempo de ejecución: unos 7 minutos (el apartado 7 entrena 35 random forests).
 # ==============================================================================
 
-library(tidyverse)
-library(here)
+source(here::here("src", "00_funciones.R"))  # tidyverse, here, evaluar_cv, rf_baseline
 library(EnvStats)  # rosnerTest()
 library(solitude)  # Isolation Forest
 
@@ -129,6 +131,9 @@ rosner$all.stats |> select(i, Value, `R.i+1`, `lambda.i+1`, Outlier)
 # 3. Detección multivariante ----------------------------------------------------
 # Clase 4: "la detección univariante no implica la multivariante". Un viaje
 # puede ser normal en cada variable y raro en la combinación.
+# Los dos métodos se AJUSTAN SOLO CON TRAIN y se aplican después a todos los
+# viajes (sugerencia de Lluc): lo que se considera "normal" no debe depender del
+# test, igual que ocurrirá con el modelo.
 
 # 3.1 Distancia de Mahalanobis con umbral chi-cuadrado(0,99; p) (clase 4).
 # NPERNOC en logaritmo, porque la distancia supone datos aproximadamente
@@ -137,9 +142,10 @@ rosner$all.stats |> select(i, Value, `R.i+1`, `lambda.i+1`, Outlier)
 X_num <- datos |>
   transmute(log_NPERNOC = log(NPERNOC), EDAD, MH, MIEMV_15MAS, MIEMV_15MENOS) |>
   as.matrix()
-d_mahal <- mahalanobis(X_num, colMeans(X_num), cov(X_num))
+X_num_train <- X_num[datos$set == "train", ]
+d_mahal <- mahalanobis(X_num, colMeans(X_num_train), cov(X_num_train))
 corte_mahal <- qchisq(0.99, df = ncol(X_num))
-sum(d_mahal > corte_mahal)  # 178 viajes
+sum(d_mahal > corte_mahal)
 
 tibble(distancia = d_mahal) |>
   ggplot(aes(distancia)) +
@@ -158,25 +164,28 @@ datos |>
 
 # 3.2 Isolation Forest (lab 3.2.8 y clase 4) con TODOS los predictores.
 # Admite variables categóricas, que son casi todas. Las anomalías se aíslan con
-# menos cortes. Se aplica a train + test SIN el gasto (no hay fuga de
-# información). Para poder ajustarlo, los NA se marcan provisionalmente como
-# "Desconocido" (factores) o -1 (GRADO_SATISF); solo para este análisis.
+# menos cortes. Se ajusta con train SIN el gasto (no hay fuga de información) y
+# se puntúan train y test. Para poder ajustarlo, los NA se marcan
+# provisionalmente como "Desconocido" (factores) o -1 (GRADO_SATISF); solo para
+# este análisis.
 X_iso <- datos |>
   select(-set, -ID, -GASTOFI_TOTAL, -grupo_dup) |>
   mutate(across(where(\(x) is.factor(x) && anyNA(x)),
                 \(x) fct_na_value_to_level(x, "Desconocido")),
          GRADO_SATISF = replace_na(GRADO_SATISF, -1))
 
-iso <- isolationForest$new(sample_size = 256, num_trees = 500, seed = 2026)
-# ranger avisa de que no puede *mostrar* los cortes de los factores con más de
-# 31 niveles (PROVDEST). Es solo un aviso de visualización: no afecta al cálculo.
-suppressWarnings(iso$fit(X_iso))
+# respect_unordered_factors = "order": evita el límite de niveles de ranger en
+# los factores grandes (PROVDEST) y el aviso de que no puede mostrar sus cortes.
+iso <- isolationForest$new(sample_size = 256, num_trees = 500, seed = 2026,
+                           respect_unordered_factors = "order")
+suppressWarnings(iso$fit(X_iso[datos$set == "train", ]))
 pred_iso <- iso$predict(X_iso)
 
 # Puntuación de anomalía entre 0 y 1: por encima de ~0,7 sería una anomalía
-# clara. Aquí el máximo es ~0,65, así que no hay viajes claramente anómalos.
+# clara. Aquí el máximo queda lejos, así que no hay viajes claramente anómalos.
 quantile(pred_iso$anomaly_score, c(0, 0.5, 0.9, 0.99, 1))
-corte_iso <- quantile(pred_iso$anomaly_score, 0.99)
+# Corte: percentil 99 de train, aplicado a todos los viajes.
+corte_iso <- quantile(pred_iso$anomaly_score[datos$set == "train"], 0.99)
 
 tibble(score = pred_iso$anomaly_score) |>
   ggplot(aes(score)) +
@@ -206,6 +215,8 @@ mean(top_iso$GASTOFI_TOTAL, na.rm = TRUE)
 # con las variables principales y se miran los residuos estandarizados y la
 # distancia de Cook (lab 3.2.4 y 3.2.5; es la idea del método ALSO de la clase 4).
 # Solo es posible en train (es el único con gasto).
+# Las GASTO_* son indicadores Sí/No de si hubo gasto en cada partida (no
+# importes): están en el test y son predictores legítimos, no hay circularidad.
 modelo_res <- lm(
   log(GASTOFI_TOTAL) ~ log(NPERNOC) + MIEMV + PAISDEST + ALOJAPRIN + TRANSPRIN +
     MOTIV + GASTO_ALOJA + GASTO_TRANS + GASTO_BAREST + GASTO_ACT +
@@ -238,32 +249,21 @@ residuos_extremos
 decision <- tribble(
   ~metodo,                         ~detectados, ~causa,                                      ~accion,
   "Tukey extremo: NPERNOC",        sum(datos$NPERNOC > 30), "Estancias largas reales (verano, 2ª residencia)", "Mantener",
-  "Tukey extremo: gasto",          sum(train$GASTOFI_TOTAL > quantile(train$GASTOFI_TOTAL, 0.75) + 3 * IQR(train$GASTOFI_TOTAL)), "Viajes largos al extranjero, avión, hotel",      "Mantener (ver opciones)",
+  "Tukey extremo: gasto",          sum(train$GASTOFI_TOTAL > quantile(train$GASTOFI_TOTAL, 0.75) + 3 * IQR(train$GASTOFI_TOTAL)), "Viajes largos al extranjero, avión, hotel",      "Mantener (ver apartado 7)",
   "Rosner: log(gasto)",            sum(rosner$all.stats$Outlier), "-",                         "-",
   "Mahalanobis",                   sum(d_mahal > corte_mahal), "Hogares numerosos que viajan juntos",       "Mantener",
   "Isolation Forest (1 %)",        nrow(top_iso), "Perfiles poco frecuentes",                   "Mantener",
-  "Residuo |r| > 3",               sum(abs(residuos) > 3), "Gastos inusuales pero posibles",            "Mantener (ver opciones)"
+  "Residuo |r| > 3",               sum(abs(residuos) > 3), "Gastos inusuales pero posibles",            "Mantener (ver apartado 7)"
 )
 decision
 
 # Conclusión: NO se ha encontrado ningún error. Todos los outliers son sucesos
 # raros pero reales, así que NO se modifica ni se elimina ningún valor.
-#
-# Opciones de la clase 4 para el GASTO, que se compararán con validación
-# cruzada en la fase de modelos (porque el RMSE castiga mucho fallar en los
-# viajes caros, y test también los tiene):
-#   1. Eliminar   -> quitar de TRAIN los gastos extremos (out_gasto_extremo).
-#                    Las filas de test no se eliminan nunca.
-#   2. Ponderar   -> pesos de Huber: peso = min(1, 3 / |residuo|). Los viajes
-#                    con residuo |r| <= 3 pesan 1 y el resto, menos (mínimo 0,58).
-#   3. Robusta    -> modelar log(gasto) o usar una pérdida robusta (Huber).
-#   4. Como NA    -> no aplica: no hay errores.
 
-# 6. Guardar ------------------------------------------------------------------
-# Los indicadores se guardan APARTE, por ID. Los que usan el gasto
-# (out_gasto_extremo, out_residuo, peso_huber) NO pueden usarse como
-# predictores: sería fuga de información. Solo sirven para filtrar o ponderar
-# el entrenamiento en la fase de modelos.
+# 6. Indicadores por viaje ---------------------------------------------------------
+# Se guardan APARTE, por ID. Los que usan el gasto (out_gasto_extremo,
+# out_residuo, peso_huber) NO pueden usarse como predictores: sería fuga de
+# información. Solo sirven para filtrar o ponderar el entrenamiento.
 lim_ext_gasto <- quantile(train$GASTOFI_TOTAL, 0.75) + 3 * IQR(train$GASTOFI_TOTAL)
 
 outliers <- datos |>
@@ -276,6 +276,7 @@ outliers <- datos |>
     out_residuo       = NA,
     peso_huber        = 1
   )
+# Pesos de Huber: los viajes con |residuo| <= 3 pesan 1 y el resto, menos.
 outliers$out_residuo[outliers$set == "train"] <- abs(residuos) > 3
 outliers$peso_huber[outliers$set == "train"] <- pmin(1, 3 / abs(residuos))
 outliers <- outliers |> select(-set, -GASTOFI_TOTAL)
@@ -283,6 +284,67 @@ outliers <- outliers |> select(-set, -GASTOFI_TOTAL)
 outliers |> summarise(across(where(is.logical), \(x) sum(x, na.rm = TRUE)),
                       peso_min = min(peso_huber))
 
+# 7. ¿Mejora el modelo si se tratan los outliers del gasto? ------------------------
+# La clase 4 da cuatro opciones: eliminar, ponderar, estimación robusta o
+# declararlos NA (esta última no aplica: no hay errores). Como el RMSE castiga
+# mucho fallar en los viajes caros y el test también los tiene, se decide con la
+# regla del equipo: un cambio solo se queda si baja el RMSE de validación cruzada
+# del modelo de referencia (rf_baseline, mismos folds que todas las fases).
+# Cada opción modifica SOLO el train de cada fold; las filas que se evalúan y el
+# test no se tocan nunca. (El logaritmo del gasto, la otra estimación robusta
+# de la clase 4, se compara en 07_baseline.R.)
+train_cv  <- preparar_minimo(datos) |> filter(set == "train")
+indicador <- function(ids, col) outliers[[col]][match(ids, outliers$ID)]
+
+# 1. Eliminar: entrenar sin los viajes marcados por un método
+rf_sin <- function(col) {
+  function(entreno, nuevos) {
+    rf_baseline(entreno[!(indicador(entreno$ID, col) %in% TRUE), ], nuevos)
+  }
+}
+# 2. Ponderar: pesos de Huber en el muestreo de cada árbol
+rf_huber <- function(entreno, nuevos) {
+  vars <- predictores(entreno)
+  m <- ranger::ranger(x = entreno[vars], y = entreno$GASTOFI_TOTAL, num.trees = 500,
+                      respect.unordered.factors = "order", seed = SEMILLA,
+                      num.threads = HILOS, verbose = FALSE,
+                      case.weights = indicador(entreno$ID, "peso_huber"))
+  predict(m, nuevos[vars], num.threads = HILOS)$predictions
+}
+# 3. Estimación robusta: recortar el gasto al límite extremo de Tukey (winsorizar)
+rf_winsor <- function(entreno, nuevos) {
+  lim <- quantile(entreno$GASTOFI_TOTAL, 0.75) + 3 * IQR(entreno$GASTOFI_TOTAL)
+  entreno$GASTOFI_TOTAL <- pmin(entreno$GASTOFI_TOTAL, lim)
+  rf_baseline(entreno, nuevos)
+}
+# 3. Estimación robusta: modelar el gasto POR NOCHE y multiplicar al predecir
+rf_por_noche <- function(entreno, nuevos) {
+  entreno$GASTOFI_TOTAL <- entreno$GASTOFI_TOTAL / entreno$NPERNOC
+  rf_baseline(entreno, nuevos) * nuevos$NPERNOC
+}
+
+cv_opciones <- list(
+  evaluar_cv(train_cv, rf_baseline,                 "Mantener todo (referencia)"),
+  evaluar_cv(train_cv, rf_sin("out_gasto_extremo"), "Eliminar: gastos extremos (Tukey)"),
+  evaluar_cv(train_cv, rf_sin("out_residuo"),       "Eliminar: residuo |r| > 3"),
+  evaluar_cv(train_cv, rf_sin("out_iforest"),       "Eliminar: 1 % Isolation Forest"),
+  evaluar_cv(train_cv, rf_huber,                    "Ponderar: pesos de Huber"),
+  evaluar_cv(train_cv, rf_winsor,                   "Robusta: gasto winsorizado"),
+  evaluar_cv(train_cv, rf_por_noche,                "Robusta: gasto por noche")
+)
+opciones <- tibble(
+  opcion   = map_chr(cv_opciones, "nombre"),
+  rmse_cv  = map_dbl(cv_opciones, "rmse"),
+  sd_folds = map_dbl(cv_opciones, "rmse_sd")
+) |>
+  mutate(diferencia = rmse_cv - rmse_cv[1])
+opciones
+# Ninguna opción mejora la referencia. Eliminar o recortar los gastos extremos
+# empeora mucho el modelo: deja de ver viajes caros reales y, como el test
+# también los tiene, los predice muy por debajo. Los pesos de Huber quedan dentro
+# del ruido entre folds. Decisión: mantener todos los viajes tal cual.
+
+# 8. Guardar ------------------------------------------------------------------
 saveRDS(datos, here("data", "processed", "03_datos.rds"))  # sin cambios
 saveRDS(outliers, here("data", "processed", "03_outliers.rds"))
 
@@ -307,7 +369,8 @@ saveRDS(
                             n_r3 = sum(abs(residuos) > 3), n_cook1 = sum(cook > 1),
                             extremos = residuos_extremos,
                             peso_min = min(pmin(1, 3 / abs(residuos)))),
-    decision         = decision
+    decision         = decision,
+    opciones         = opciones
   ),
   here("data", "processed", "03_resultados.rds")
 )

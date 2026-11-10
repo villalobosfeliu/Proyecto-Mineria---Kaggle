@@ -12,6 +12,9 @@ data/raw/*
 # Datos intermedios: se regeneran ejecutando los scripts de src/
 data/processed/*
 !data/processed/.gitkeep
+# Y cualquier fichero de datos en subcarpetas nuevas de data/
+data/**/*.rds
+data/**/*.csv
 
 # Credenciales de la API de Kaggle
 kaggle.json

@@ -222,15 +222,19 @@ mis_cv_mf <- mis_cv$rmse_cv[mis_cv$metodo == mis_res$mejor]
 mis_cv_ind <- mis_cv$rmse_cv[str_detect(mis_cv$metodo, "indicador")]
 ```
 
-Se eligió **missForest**:
+La elección se hizo en dos pasos. Primero, un **criterio eliminatorio de coherencia** (propuesto
+por Lluc): se descarta cualquier método que impute un valor imposible. Quedan fuera MIMMI, que
+imputa `r filter(mis_res$distribucion, str_starts(metodo, "M3"))$imposibles` veces "No aplica" en
+preguntas que sí aplicaban (porque algún cluster está dominado por viajes de trabajo o de salud),
+kNN (`r filter(mis_res$distribucion, str_starts(metodo, "M2"))$imposibles` veces) y MICE
+(`r filter(mis_res$distribucion, str_starts(metodo, "M5"))$imposibles`). Entre los coherentes
+(`r paste(mis_res$coherentes, collapse = " y ")`) se eligió el de menor error equilibrado en las
+actividades, que concentran casi todos los NA: **missForest**.
 
 - Es el mejor en las tres variables imputadas: actividades (error equilibrado
   `r num(filter(mis_res$precision, metodo == mis_res$mejor)$error_eq_acti, 2)`), valoración
   (`r num(filter(mis_res$precision, metodo == mis_res$mejor)$error_eq_fidelid, 2)`) y satisfacción
   (RMSE de `r num(filter(mis_res$precision, metodo == mis_res$mejor)$rmse_satisf, 2)` puntos sobre 10).
-- Es el único método multivariante que no imputa ningún valor imposible. MIMMI, por ejemplo, imputa
-  `r filter(mis_res$distribucion, str_starts(metodo, "M3"))$imposibles` veces "No aplica" en
-  preguntas que sí aplicaban, porque algún cluster está dominado por viajes de trabajo o de salud.
 - Su propio error estimado (*out-of-bag*) es bajo: NRMSE = `r num(mis_res$oob_missforest[["NRMSE"]], 3)`
   y PFC = `r num(mis_res$oob_missforest[["PFC"]], 3)`.
 
@@ -245,6 +249,53 @@ Por último, como propone la clase 3, se probó a añadir una variable indicador
 (`r num(mis_cv_ind, 1)` € frente a `r num(mis_cv_mf, 1)` €), así que, siguiendo el criterio del
 equipo (un cambio solo se mantiene si baja el RMSE de validación cruzada), no se añadió.
 
+## Comprobaciones después de imputar
+
+```{r missings-post-setup, include = FALSE}
+mis_post  <- mis_res$post_imputacion
+mis_cv_m0 <- mis_cv$rmse_cv[str_starts(mis_cv$metodo, "M0")]
+```
+
+Tres comprobaciones adicionales, surgidas de la revisión del trabajo:
+
+- **Ningún valor observado cambia.** Los métodos devuelven la tabla completa, así que un error al
+  reconstruir los NA estructurales podría sobrescribir datos reales sin que nadie lo notara. El
+  script compara, celda a celda, los valores observados antes y después de cada imputación y se
+  detiene si alguno difiere (propuesta de Lluc).
+- **La satisfacción imputada se parece a la observada.** La única variable numérica imputada es
+  `GRADO_SATISF`. La figura compara la distribución de los `r num(length(mis_res$satisf$observados), 0)`
+  valores observados con la de los `r length(mis_res$satisf$imputados)` imputados: la media
+  imputada es `r num(mean(mis_res$satisf$imputados), 2)`, frente a
+  `r num(mean(mis_res$satisf$observados), 2)` en los observados. Como missForest promedia muchos
+  árboles, los valores imputados se concentran más en el centro de la escala y tienen menos
+  dispersión; es la limitación conocida de la imputación por predicción que señala la clase 3, y con
+  `r length(mis_res$satisf$imputados)` valores sobre `r num(nrow(mis_X), 0)` no afecta a la
+  distribución global.
+
+```{r missings-satisf, fig.cap = "Satisfacción con el viaje (0-10): valores observados frente a los imputados por missForest", fig.height = 3, out.width = "65%"}
+bind_rows(tibble(grupo = "Observados", valor = mis_res$satisf$observados),
+          tibble(grupo = "Imputados", valor = mis_res$satisf$imputados)) |>
+  mutate(grupo = fct_inorder(grupo)) |>
+  ggplot(aes(valor, fill = grupo)) +
+  geom_density(alpha = 0.4, adjust = 1.5) +
+  scale_x_continuous(breaks = 0:10) +
+  labs(x = "GRADO_SATISF", y = "Densidad", fill = NULL) +
+  theme_minimal()
+```
+
+- **Los outliers no cambian con los datos imputados.** En la revisión con el profesor se planteó
+  si la detección de valores atípicos (sección 4) debería hacerse después de imputar. Aquí el orden
+  no importa: la detección no modifica ningún valor, y los recuentos univariantes y la distancia de
+  Mahalanobis usan variables numéricas que no se imputan. El único método que ve las variables
+  imputadas es el *Isolation Forest*, así que se repitió con los datos imputados y la misma
+  configuración: de los `r mis_post$antes` viajes del 1 % más anómalo antes de imputar,
+  `r mis_post$comunes` siguen siéndolo después (los que entran o salen están en el borde del 1 %,
+  y el método es aleatorio), y solo `r mis_post$con_na_real` de los
+  `r mis_post$despues` marcados tenía algún NA real: imputar no es lo que hace raro a un viaje.
+  Además, el modelo de referencia obtiene prácticamente el mismo RMSE con los datos sin imputar y
+  con los imputados (`r num(mis_cv_m0, 2)` frente a `r num(mis_cv_mf, 2)` €). La decisión de
+  mantener todos los viajes se sostiene con los datos imputados.
+
 ## Limitaciones
 
 - El mecanismo MNAR no se puede contrastar con los datos observados; la conclusión de que los NA son
@@ -252,5 +303,9 @@ equipo (un cambio solo se mantiene si baja el RMSE de validación cruzada), no s
 - El test de Little solo admite variables numéricas, por lo que se aplicó sobre una selección de
   variables con las binarias codificadas como 0/1.
 - El número de clusters de MIMMI (k = 8) se fijó a priori, sin un análisis de sensibilidad.
-- La imputación se hizo con train y test juntos. No supone fuga de información, porque no usa el
-  gasto y los predictores del test están disponibles en el momento de predecir.
+- La imputación se hizo una sola vez con train y test juntos, y después se validaron los modelos
+  por *folds*. No supone fuga de la variable objetivo, porque la imputación no usa el gasto; lo
+  único que pasa de un *fold* a otro son predictores, que en el test también se conocen en el
+  momento de predecir (imputación "transductiva"). Lo estricto sería imputar dentro de cada
+  *fold*; con un `r pct(mis_filas_na / nrow(mis_X))` de viajes afectados y diferencias de 1 € entre
+  métodos, no cambiaría las conclusiones.
