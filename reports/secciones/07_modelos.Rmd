@@ -245,9 +245,10 @@ val$tabla |>
   `r num(val_c$abs_cuantiles[["90%"]], 0)` €.
 - **Sin sesgo sistemático.** El error medio es de `r num(val_e$media, 1)` € y la mediana de
   `r num(val_e$mediana, 1)` €: el modelo predice ligeramente por encima en los viajes típicos y muy
-  por debajo en los más caros. El peor caso es un viaje de `r num(max(val$peores$real), 0)` € predicho
-  en `r num(val$peores$pred[which.max(val$peores$real)], 0)` €. Ahí está el margen de mejora, y
-  también el límite: parte de ese gasto no se explica con las variables disponibles.
+  por debajo en los más caros. El peor caso es un viaje de `r num(val$peores$real[1], 0)` €
+  (`r val$peores$NPERNOC[1]` noches en España, `r tolower(as.character(val$peores$ALOJAPRIN[1]))`)
+  predicho en `r num(val$peores$pred[1], 0)` €. Ahí está el margen de mejora, y también el límite:
+  parte de ese gasto no se explica con las variables disponibles.
 
 <!-- Pendiente: RMSE público del segundo envío a Kaggle (ver submissions/registro.md). -->
 <!-- Pendiente: comparación de modelos (fase 3) y elección de los envíos finales. -->
