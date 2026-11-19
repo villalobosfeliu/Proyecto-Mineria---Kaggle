@@ -403,6 +403,61 @@ El peor caso ilustra el límite: un viaje de `r num(val$peores$real[1], 0)` €
 predicho en `r num(val$peores$pred[1], 0)` €. Con las variables disponibles no hay nada que lo
 distinga de viajes que gastaron una cuarta parte; parte de ese gasto es, sencillamente, impredecible.
 
+### Qué variables usa el modelo
+
+```{r valoracion-pareto-setup, include = FALSE}
+val_imp <- val$importancia
+val_n80 <- which(val_imp$acumulada >= 0.8)[1]
+val_n90 <- which(val_imp$acumulada >= 0.9)[1]
+val_pos <- function(v) val_imp$puesto[val_imp$variable == v]
+val_emb <- readRDS(here("data", "processed", "05b_resultados.rds"))$embedded
+val_emb10 <- val_emb |> filter(variables == 10)
+```
+
+```{r valoracion-pareto, fig.cap = "Diagrama de Pareto de la importancia de las variables en el modelo actual (25 primeras de 98). Barras: parte de la importancia total de cada variable; línea: importancia acumulada. En naranja, las variables creadas en la sección 6.", fig.height = 4.5, out.width = "100%"}
+val_imp |>
+  slice_head(n = 25) |>
+  mutate(variable = fct_inorder(variable),
+         tipo = if_else(nueva, "Creada (sección 6)", "Original")) |>
+  ggplot(aes(variable)) +
+  geom_col(aes(y = parte, fill = tipo)) +
+  geom_line(aes(y = acumulada, group = 1), colour = "grey30") +
+  geom_point(aes(y = acumulada), colour = "grey30", size = 1.2) +
+  geom_hline(yintercept = 0.8, linetype = "dashed", colour = "red") +
+  geom_vline(xintercept = val_n80 + 0.5, linetype = "dotted", colour = "red") +
+  scale_y_continuous(labels = \(x) pct(x, 0), breaks = seq(0, 1, 0.2)) +
+  scale_fill_manual(values = c("Original" = "steelblue", "Creada (sección 6)" = "darkorange")) +
+  labs(x = NULL, y = "Importancia (individual y acumulada)", fill = NULL) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 60, hjust = 1, size = 7), legend.position = "top")
+```
+
+El diagrama de Pareto ordena las variables por su importancia en el modelo (la reducción de error
+que consiguen los cortes que hacen) y acumula su peso. La concentración es fuerte: **`r val_n80`
+de las `r nrow(val_imp)` variables reúnen el 80 % de la importancia** y `r val_n90` el 90 %. Tres
+cosas destacan:
+
+- **El destino y la duración explican casi la mitad.** `PAISDEST` sola acumula el
+  `r pct(val_imp$parte[1], 0)`, y las noches (`NPERNOC` y sus dos versiones creadas,
+  `LOG_NPERNOC` y `TRAMO_NOCHES`) suman otro `r pct(sum(val_imp$parte[val_imp$variable %in% c("NPERNOC", "LOG_NPERNOC", "TRAMO_NOCHES")]), 0)`.
+  Detrás vienen el alojamiento, el transporte y el tipo de viaje: las mismas variables que el
+  análisis exploratorio señaló como más relacionadas con el gasto.
+- **Las noches aparecen repartidas en tres columnas.** Que `LOG_NPERNOC` ocupe el puesto
+  `r val_pos("LOG_NPERNOC")`, justo detrás de `NPERNOC`, no significa que aporte tanto como ella: las
+  dos contienen la misma información y el bosque reparte los cortes entre ambas. La importancia mide
+  cuánto se usa una variable, no cuánto se perdería sin ella.
+- **Importante no es lo mismo que imprescindible, y al revés.** `MISMA_CCAA`, la variable nueva que
+  más mejoró el RMSE (sección 6), ocupa solo el puesto `r val_pos("MISMA_CCAA")`: aporta poco en
+  número de cortes, pero lo que aporta no lo tenía ninguna otra variable. En sentido contrario, la
+  prueba *embedded* de la sección 6 mostró que entrenar solo con las 10 primeras, aunque reúnan el
+  80 % de la importancia, empeora el RMSE en `r num(val_emb10$diferencia, 0)` €: el 20 % restante,
+  repartido entre muchas variables, también cuenta.
+
+Una advertencia de método: la importancia por reducción de impureza favorece a las variables con
+muchos valores posibles (numéricas o factores con muchos niveles, como `PROVDEST`), porque ofrecen
+más cortes candidatos. Por eso el diagrama se usa para describir el modelo, y las decisiones sobre
+qué variables incluir se tomaron con validación cruzada (sección 6).
+
 ### Lectura
 
 - **Fortalezas.** Explica el `r pct(val_c$r2_cv, 0)` de la varianza fuera de muestra; para el viaje

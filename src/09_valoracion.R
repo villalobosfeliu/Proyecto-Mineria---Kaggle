@@ -34,10 +34,24 @@ estadisticas <- function(x) {
 #    esos mismos viajes (in-sample) y sobre los que cada árbol no vio (OOB).
 modelo <- ranger(x = train[vars], y = y, num.trees = RF_AJUSTADO$num.trees,
                  mtry = RF_AJUSTADO$mtry, min.node.size = RF_AJUSTADO$min.node.size,
-                 respect.unordered.factors = "order",
+                 respect.unordered.factors = "order", importance = "impurity",
                  seed = SEMILLA, num.threads = HILOS, verbose = FALSE)
 rmse_train <- rmse(y, predict(modelo, train[vars], num.threads = HILOS)$predictions)
 rmse_oob   <- sqrt(modelo$prediction.error)
+
+# Importancia de cada variable (reducción de impureza) y su parte acumulada,
+# para el diagrama de Pareto del informe: ¿cuántas variables concentran la
+# mayor parte de lo que usa el bosque?
+importancia <- tibble(variable = names(modelo$variable.importance),
+                      importancia = modelo$variable.importance) |>
+  arrange(desc(importancia)) |>
+  mutate(puesto = row_number(),
+         parte = importancia / sum(importancia),
+         acumulada = cumsum(parte),
+         nueva = variable %in% readRDS(here("data", "processed", "05_resultados.rds"))$vars_finales)
+importancia |> slice_head(n = 15)
+cat("Variables necesarias para el 80 % / 90 % de la importancia:",
+    which(importancia$acumulada >= 0.8)[1], "/", which(importancia$acumulada >= 0.9)[1], "\n")
 
 # 2. RMSE en "test": validación cruzada (cada viaje predicho por un modelo que
 #    no lo ha visto).
@@ -110,6 +124,6 @@ contexto$p95 <- unname(cortes[["95%"]])
 
 # 5. Guardar ---------------------------------------------------------------------------
 saveRDS(list(modelo = cv$nombre, rmses = rmses, por_fold = cv$por_fold, tabla = tabla,
-             contexto = contexto, oof = oof |> select(ID, real, pred, error),
+             contexto = contexto, importancia = importancia, oof = oof |> select(ID, real, pred, error),
              por_tramo = por_tramo, por_destino = por_destino, peores = peores),
         here("data", "processed", "09_resultados.rds"))
