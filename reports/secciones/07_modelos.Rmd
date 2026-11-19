@@ -251,6 +251,30 @@ sino con qué frecuencia puede usar las mejores. Este modelo, `rf_ajustado()` en
 es la nueva referencia para la fase de selección de variables y para la comparación con otros
 métodos.
 
+```{r ajuste-kaggle}
+# RMSE público de Kaggle (submissions/registro.md): se copia a mano tras cada envío
+publico_ajustado <- 199.67
+cv_baseline_env  <- mod_rmse("^Random Forest \\(euros")  # CV del baseline que se envió
+```
+
+**Segundo envío a Kaggle.** El *random forest* ajustado obtuvo **`r num(publico_ajustado, 2)` €**
+en la clasificación pública, frente a `r num(aj$cv_final$rmse, 2)` € en validación cruzada. Dos
+lecturas:
+
+- **La mejora se traslada al test.** En la clasificación pública el error baja de
+  `r num(publico_baseline, 2)` a `r num(publico_ajustado, 2)` €
+  (`r num(publico_baseline - publico_ajustado, 1)` € menos); en validación cruzada había bajado de
+  `r num(cv_baseline_env, 2)` a `r num(aj$cv_final$rmse, 2)` €
+  (`r num(cv_baseline_env - aj$cv_final$rmse, 1)` €). Es la comprobación que importa: una mejora
+  obtenida eligiendo hiperparámetros con validación cruzada se mantiene en viajes que el modelo
+  nunca ha visto, así que la rejilla no se ajustó a los *folds*.
+- **La pública vuelve a salir por encima de la validación cruzada**, ahora
+  `r num(publico_ajustado - aj$cv_final$rmse, 1)` € (con el baseline fueron
+  `r num(publico_baseline - cv_baseline_env, 1)`). En los dos envíos la diferencia va en la misma
+  dirección y es menor que la variación entre *folds*: lo más probable es que la mitad del test
+  que usa la clasificación pública tenga algo más de viajes caros que la media. No es un signo de
+  sobreajuste; si lo fuera, la distancia crecería al hacer el modelo más flexible, y se ha reducido.
+
 ## Valoración del modelo actual
 
 ```{r valoracion-setup, include = FALSE}
@@ -391,5 +415,4 @@ distinga de viajes que gastaron una cuarta parte; parte de ese gasto es, sencill
   cola alta (como el *gradient boosting*) y combinar modelos; y evaluar siempre con esta misma
   valoración, no solo con el RMSE global.
 
-<!-- Pendiente: RMSE público del segundo envío a Kaggle (ver submissions/registro.md). -->
 <!-- Pendiente: comparación de modelos (fase 3) y elección de los envíos finales. -->
