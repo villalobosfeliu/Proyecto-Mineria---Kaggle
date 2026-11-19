@@ -214,17 +214,42 @@ aj$rejilla |>
   kable(caption = "Las seis mejores combinaciones de la rejilla", align = "rrrr")
 ```
 
-La mejor combinación es `mtry` = `r aj$elegido$mtry` con hoja mínima `r aj$elegido$min_node`. Con
-ella se probó también aumentar el número de árboles (más árboles nunca empeoran un *random forest*,
-solo reducen la varianza a cambio de tiempo); se fijó el criterio de pasar de 500 solo si la mejora
-superaba 1 €:
+La mejor combinación es `mtry` = `r aj$elegido$mtry` con hoja mínima `r aj$elegido$min_node`. Queda
+el número de árboles. A diferencia de los otros dos, no es un parámetro que haya que equilibrar:
+**más árboles nunca empeoran un *random forest***, porque cada árbol nuevo es otra muestra del
+mismo promedio, y lo único que hacen es reducir la parte aleatoria del error a cambio de tiempo. La
+pregunta es a partir de cuántos árboles deja de compensar. Para verlo se entrenó un bosque de 2.000
+árboles con la combinación elegida y se calculó el error *out-of-bag* usando solo los primeros *k*
+árboles, para cada *k* (`src/08b_curva_arboles.R`): cada árbol se entrena con una muestra con
+reemplazo y deja fuera un tercio de los viajes, que se predicen con los árboles que no los vieron.
 
-```{r ajuste-arboles}
-aj$arboles |>
-  transmute(Árboles = num_trees, `RMSE CV (€)` = num(rmse_cv, 2),
-            `Desviación entre folds` = num(sd_folds, 1)) |>
-  kable(caption = "Número de árboles con la mejor combinación de mtry y hoja mínima", align = "rrr")
+```{r ajuste-arboles-setup, include = FALSE}
+aj_curva <- readRDS(here("data", "processed", "08b_resultados.rds"))$curva
+aj_oob   <- function(k) aj_curva$rmse_oob[aj_curva$arboles == k]
+aj_cv_a  <- function(k) aj$arboles$rmse_cv[aj$arboles$num_trees == k]
+aj_final <- aj_oob(2000)
+aj_estable <- min(aj_curva$arboles[aj_curva$rmse_oob <= aj_final + 1])  # primer k a menos de 1 €
 ```
+
+```{r ajuste-arboles, fig.cap = "Error out-of-bag según el número de árboles (mtry = 60, hoja mínima 1). La línea vertical marca los 500 árboles elegidos.", fig.height = 3.2, out.width = "75%"}
+ggplot(aj_curva, aes(arboles, rmse_oob)) +
+  geom_line(colour = "steelblue") +
+  geom_vline(xintercept = 500, linetype = "dashed", colour = "red") +
+  scale_x_continuous(breaks = c(0, 250, 500, 1000, 1500, 2000)) +
+  coord_cartesian(ylim = c(aj_final - 5, aj_oob(10) + 5)) +
+  labs(x = "Número de árboles", y = "RMSE out-of-bag (€)") +
+  theme_minimal()
+```
+
+La curva tiene la forma típica: el error cae muy deprisa con los primeros árboles
+(`r num(aj_oob(10), 0)` € con 10, `r num(aj_oob(100), 0)` € con 100 y `r num(aj_oob(200), 0)` € con
+200) y después se aplana: desde unos `r aj_estable` árboles queda a menos de 1 € de su valor final,
+y de 500 a 2.000 apenas cambia (`r num(aj_oob(500), 1)` frente a `r num(aj_final, 1)` €). La validación cruzada lo confirma
+con 500, 1.000 y 2.000 árboles (`r num(aj_cv_a(500), 2)`, `r num(aj_cv_a(1000), 2)` y
+`r num(aj_cv_a(2000), 2)` €): diferencias de céntimos, muy por debajo del margen de 1 € fijado de
+antemano. Se mantienen **500 árboles**, que ya están en la zona plana y cuestan una cuarta parte
+que 2.000. (El nivel del OOB es algo más bajo que el de validación cruzada porque no
+agrupa los viajes duplicados; lo que importa aquí es la forma de la curva.)
 
 ### Resultado
 
