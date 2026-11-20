@@ -137,16 +137,44 @@ envió a Kaggle (`submissions/registro.md`).
 emb <- readRDS(here("data", "processed", "05b_resultados.rds"))
 emb_t <- emb$embedded
 emb_mejor_sub <- emb_t |> filter(variables < max(variables)) |> slice_min(rmse_cv, n = 1)
-emb_top5 <- names(emb$top10_folds)[emb$top10_folds == 5]
+
+# Importancia del modelo actual (RF ajustado + variables nuevas), de 09_valoracion.R
+emb_imp <- readRDS(here("data", "processed", "09_resultados.rds"))$importancia
+emb_n80 <- which(emb_imp$acumulada >= 0.8)[1]
+emb_n90 <- which(emb_imp$acumulada >= 0.9)[1]
+emb_pos <- function(v) emb_imp$puesto[emb_imp$variable == v]
 ```
 
-La pregunta inversa también hay que responderla: si el bosque usa sobre todo una docena de
-variables (sección 7), ¿no sería mejor entrenarlo solo con ellas? Es la selección ***embedded***
-del laboratorio 5.2.3: la importancia que calcula el propio modelo sirve de criterio para quedarse
-con las mejores. Se probó (`src/05b_seleccion_embedded.R`) con las 10, 20, 30 y 50 variables más
-importantes. Dos precauciones: la importancia se calcula **dentro de cada *fold***, solo con los
-viajes de entrenamiento de esa vuelta, porque si se calculara con todo train la selección habría
-visto los viajes que después se evalúan; y `mtry` se reduce en la misma proporción que el número de
+La pregunta inversa también hay que responderla. El *random forest* calcula cuánto usa cada
+variable (la reducción de error que consiguen los cortes que hace con ella), y el diagrama de
+Pareto muestra que esa importancia está muy concentrada:
+
+```{r features-pareto, fig.cap = "Diagrama de Pareto de la importancia de las variables en el modelo actual (25 primeras de 98). Barras: parte de la importancia total de cada variable; línea: importancia acumulada. En naranja, las variables creadas en este apartado.", fig.height = 4.5, out.width = "100%"}
+emb_imp |>
+  slice_head(n = 25) |>
+  mutate(variable = fct_inorder(variable),
+         tipo = if_else(nueva, "Creada (sección 6)", "Original")) |>
+  ggplot(aes(variable)) +
+  geom_col(aes(y = parte, fill = tipo)) +
+  geom_line(aes(y = acumulada, group = 1), colour = "grey30") +
+  geom_point(aes(y = acumulada), colour = "grey30", size = 1.2) +
+  geom_hline(yintercept = 0.8, linetype = "dashed", colour = "red") +
+  geom_vline(xintercept = emb_n80 + 0.5, linetype = "dotted", colour = "red") +
+  scale_y_continuous(labels = \(x) pct(x, 0), breaks = seq(0, 1, 0.2)) +
+  scale_fill_manual(values = c("Original" = "steelblue", "Creada (sección 6)" = "darkorange")) +
+  labs(x = NULL, y = "Importancia (individual y acumulada)", fill = NULL) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 60, hjust = 1, size = 7), legend.position = "top")
+```
+
+**`r emb_n80` de las `r nrow(emb_imp)` variables reúnen el 80 % de la importancia**, y
+`r emb_n90` el 90 %. Si el resto apenas se usa, ¿no sería mejor entrenar el bosque solo con las
+primeras? Es la selección ***embedded*** del laboratorio 5.2.3: la importancia que calcula el
+propio modelo sirve de criterio para quedarse con las mejores. Se probó
+(`src/05b_seleccion_embedded.R`) con las 10, 20, 30 y 50 variables más importantes. Dos
+precauciones: la importancia se calcula **dentro de cada *fold***, solo con los viajes de
+entrenamiento de esa vuelta, porque si se calculara con todo train la selección habría visto los
+viajes que después se evalúan; y `mtry` se reduce en la misma proporción que el número de
 variables, para no mezclar dos efectos.
 
 ```{r features-embedded}
@@ -161,11 +189,24 @@ emb_t |>
 
 Ninguna versión reducida mejora el modelo completo, y la curva es clara: cuantas menos variables,
 peor, desde `r num(emb_mejor_sub$rmse_cv, 1)` € con `r emb_mejor_sub$variables` variables hasta
-`r num(max(emb_t$rmse_cv), 1)` € con 10. Las variables "poco importantes" aportan poco cada una,
-pero no nada, y el bosque no se ve perjudicado por llevarlas: las ignora cuando no sirven. Es la
-confirmación empírica del criterio acordado con el profesor, mantener todos los predictores y
-dejar que el modelo decida, y coincide con lo visto en la tabla anterior, donde las siete variables
-individualmente "ruidosas" sumaban casi 2 € juntas. La selección sí tiene un valor descriptivo: las
-variables que están en el top 10 de los cinco *folds* son `r paste0("\x60", emb_top5, "\x60", collapse = ", ")`.
+`r num(max(emb_t$rmse_cv), 1)` € con 10. Es decir: **las 10 variables que reúnen el 80 % de la
+importancia no bastan**, y quedarse con ellas cuesta `r num(emb_t$diferencia[emb_t$variables == 10], 0)` €.
+Las variables "poco importantes" aportan poco cada una, pero no nada, y el bosque no se ve
+perjudicado por llevarlas: las ignora cuando no sirven. Es la confirmación empírica del criterio
+acordado con el profesor, mantener todos los predictores y dejar que el modelo decida, y coincide
+con lo visto en la tabla anterior, donde las siete variables individualmente "ruidosas" sumaban
+casi 2 € juntas.
+
+El diagrama también muestra que **importante no es lo mismo que imprescindible**. `MISMA_CCAA`,
+la variable nueva que más mejoró el RMSE, ocupa solo el puesto `r emb_pos("MISMA_CCAA")`: aporta
+pocos cortes, pero lo que aporta no lo tenía ninguna otra variable. Y al revés, `LOG_NPERNOC` sale
+en el puesto `r emb_pos("LOG_NPERNOC")`, justo detrás de `NPERNOC`, porque contienen la misma
+información y el bosque reparte los cortes entre las dos; en la evaluación una a una aportó
+`r num(abs(fea_fila("LOG_NPERNOC")$diferencia), 1)` €, mucho menos de lo que sugiere su puesto. La
+importancia mide cuánto se usa una variable, no cuánto se perdería sin ella. Además, la importancia
+por reducción de impureza favorece a las variables con muchos valores posibles (numéricas o
+factores con muchos niveles, como `PROVDEST`), porque ofrecen más cortes candidatos. Por eso el
+diagrama sirve para describir el modelo, y la decisión de qué variables incluir se tomó con
+validación cruzada.
 
 <!-- Pendiente: RMSE público del envío con variables nuevas (ver submissions/registro.md). -->
