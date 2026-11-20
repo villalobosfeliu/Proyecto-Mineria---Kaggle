@@ -300,6 +300,145 @@ lecturas:
   que usa la clasificación pública tenga algo más de viajes caros que la media. No es un signo de
   sobreajuste; si lo fuera, la distancia crecería al hacer el modelo más flexible, y se ha reducido.
 
+## Gradient boosting (XGBoost)
+
+```{r xgb-setup, include = FALSE}
+xg     <- readRDS(here("data", "processed", "08x_resultados.rds"))
+xg_cmp <- xg$comparacion
+xg_rf  <- xg_cmp$rmse_cv[str_starts(xg_cmp$modelo, "Random")]
+xg_obj <- xg$objetivos
+xg_ar  <- xg$rejilla_arbol
+xg_az  <- xg$rejilla_azar
+xg_p   <- xg$params
+xg_obj_rmse <- function(patron) xg_obj$rmse_cv[str_detect(xg_obj$objetivo, patron)]
+```
+
+### Por qué un segundo método
+
+El *random forest* es un método de ***bagging***: entrena muchos árboles independientes, cada uno
+con una muestra distinta, y promedia sus predicciones. Promediar reduce la parte aleatoria del error,
+pero tiene un coste con este objetivo: la predicción de cada hoja es la media de los viajes que
+caen en ella, de modo que un viaje excepcionalmente caro se predice cerca de lo que gastaron sus
+vecinos, que gastaron menos. Como el RMSE lo dominan precisamente los viajes caros (se ve con
+detalle en la valoración, al final de esta sección), ese sesgo es el que más pesa.
+
+El ***boosting*** construye los árboles **en secuencia**: cada árbol nuevo se ajusta a los errores
+que han dejado los anteriores, y su predicción se suma a la de ellos. Los árboles son pequeños
+(pocos niveles), y cada uno solo corrige una fracción de lo que le toca, la **tasa de aprendizaje**
+(`eta`): así el modelo avanza a pasos cortos y no persigue el ruido de golpe. Donde el modelo se
+equivoca más, como en los viajes caros, los árboles siguientes siguen corrigiendo. Se usó XGBoost
+(`src/08_modelo_xgb.R`), la implementación más extendida de *gradient boosting* con árboles.
+
+Una diferencia importante con el bosque: **en el boosting el número de árboles sí puede
+sobreajustar**. Si se añaden rondas sin límite, el modelo acaba ajustando el ruido de train. Por
+eso el número de rondas es un hiperparámetro más, y se elige con validación cruzada: en cada
+combinación se entrena hasta `r num(max(xg$curva_final$rondas), 0)` rondas y se mide el RMSE cada
+100.
+
+XGBoost necesita una matriz numérica, así que cada factor se convierte en columnas 0/1, una por
+categoría (*one-hot*). Los datos son los mismos que los del *random forest* (los de la sección 6),
+con los mismos *folds*.
+
+### Ajuste por etapas
+
+Con tantos hiperparámetros, una rejilla completa sería demasiado grande. Se siguió el orden que
+recomienda la documentación de XGBoost: primero la función de pérdida, después la complejidad de
+cada árbol, después la aleatorización y por último la tasa de aprendizaje. En cada etapa se fija lo
+elegido en la anterior.
+
+**1. Función de pérdida.** Además del error cuadrático, que minimiza directamente la métrica, se
+probaron las pérdidas Tweedie y Gamma, pensadas para objetivos positivos y muy asimétricos como el
+gasto: modelan el logaritmo de la media, así que captan bien relaciones multiplicativas (noches ×
+personas × precio) sin el problema del logaritmo del gasto visto en el baseline, porque predicen la
+media y no la mediana.
+
+```{r xgb-objetivos}
+xg_obj |>
+  transmute(`Función de pérdida` = objetivo, `RMSE CV (€)` = num(rmse_cv, 2),
+            Rondas = num(rondas, 0), `Desviación entre folds` = num(sd_folds, 1)) |>
+  kable(caption = "XGBoost con cada función de pérdida (profundidad 6, eta 0,02)", align = "lrrr")
+```
+
+`r if (xg$mejor_obj == "Error cuadrático") paste0("Las diferencias son pequeñas y, por la regla del margen de 1 €, se eligió el **error cuadrático**, la opción más simple: no añade ningún parámetro y optimiza la métrica tal cual.") else paste0("Se eligió **", xg$mejor_obj, "**, que mejora al error cuadrático en más de 1 €.")`
+
+**2. Complejidad de cada árbol.** La profundidad máxima (`max_depth`) decide cuántas variables
+puede combinar un árbol: con profundidad 3, como mucho interacciones de tres variables. El peso
+mínimo de una hoja (`min_child_weight`) es el equivalente del tamaño mínimo de hoja del bosque.
+
+```{r xgb-arbol}
+xg_ar |>
+  mutate(celda = paste0(num(rmse_cv, 1), " (", rondas, ")")) |>
+  select(max_depth, min_child_weight, celda) |>
+  pivot_wider(names_from = min_child_weight, values_from = celda, names_prefix = "Peso mínimo ") |>
+  rename(Profundidad = max_depth) |>
+  kable(caption = "RMSE CV (€) y, entre paréntesis, número de rondas óptimo según la complejidad de los árboles",
+        align = "rrrr")
+```
+
+**3. Aleatorización.** Como en el bosque, cada árbol puede ver solo una parte de las variables
+(`colsample_bytree`, la idea de `mtry`) y de los viajes (`subsample`). Introduce diversidad entre
+árboles y reduce el sobreajuste.
+
+```{r xgb-azar}
+xg_az |>
+  mutate(celda = paste0(num(rmse_cv, 1), " (", rondas, ")")) |>
+  select(colsample_bytree, subsample, celda) |>
+  pivot_wider(names_from = subsample, values_from = celda, names_prefix = "Viajes ") |>
+  mutate(colsample_bytree = pct(colsample_bytree, 0)) |>
+  rename(`Variables por árbol` = colsample_bytree) |>
+  kable(caption = "RMSE CV (€) y número de rondas según la fracción de variables y de viajes de cada árbol",
+        align = "rrrr")
+```
+
+**4. Tasa de aprendizaje.** Con una tasa más baja cada árbol corrige menos y hacen falta más
+rondas. Pasar de `eta` = 0,02 a 0,01 dio `r num(xg$eta$rmse_cv[xg$eta$eta == 0.01], 2)` € frente a
+`r num(xg$eta$rmse_cv[xg$eta$eta == 0.02], 2)` €;
+`r if (xg_p$eta == 0.01) "la mejora supera 1 €, así que se adoptó" else "la diferencia no llega a 1 €, así que se mantuvo 0,02, que tarda la mitad"`.
+
+```{r xgb-curva, fig.cap = "RMSE de validación cruzada del modelo elegido según el número de rondas. A diferencia del random forest, el error vuelve a subir si se añaden demasiadas rondas.", fig.height = 3.2, out.width = "75%"}
+ggplot(xg$curva_final, aes(rondas, rmse_cv)) +
+  geom_line(colour = "steelblue") +
+  geom_vline(xintercept = xg$rondas, linetype = "dashed", colour = "red") +
+  labs(x = "Rondas (árboles)", y = "RMSE CV (€)") +
+  theme_minimal()
+```
+
+El modelo elegido usa la pérdida `r tolower(xg$mejor_obj)`, profundidad `r xg_p$max_depth`, peso mínimo
+`r xg_p$min_child_weight`, el `r pct(xg_p$colsample_bytree, 0)` de las variables y el
+`r pct(xg_p$subsample, 0)` de los viajes por árbol, `eta` = `r num(xg_p$eta, 2)` y
+**`r num(xg$rondas, 0)` rondas**, que es donde la curva toca fondo.
+
+### XGBoost frente al random forest
+
+```{r xgb-comparacion}
+xg_cmp |>
+  transmute(Modelo = modelo, `RMSE CV (€)` = num(rmse_cv, 2),
+            `RMSE por fold` = map_chr(por_fold, \(p) paste(num(p, 0), collapse = " · ")),
+            `Desviación entre folds` = num(sd_folds, 1),
+            `Folds en que mejora al RF` = if_else(str_starts(modelo, "Random"), "—",
+                                                  as.character(folds_mejora_rf))) |>
+  kable(caption = "Random forest y XGBoost ajustados, con los mismos datos y folds", align = "lrlrr")
+```
+
+```{r xgb-cifras, include = FALSE}
+xg_xgb  <- xg_cmp |> filter(str_starts(modelo, "XGBoost"))
+xg_mix  <- xg_cmp |> filter(str_starts(modelo, "Media"))
+xg_wbest <- xg$combinacion |> slice_min(rmse_cv, n = 1)
+```
+
+El XGBoost ajustado obtiene **`r num(xg_xgb$rmse_cv, 2)` €** de RMSE de validación cruzada, frente a
+`r num(xg_rf, 2)` € del *random forest*: `r num(xg_rf - xg_xgb$rmse_cv, 1)` € menos, y mejora en
+`r xg_xgb$folds_mejora_rf` de los 5 *folds*. Es la mayor mejora desde el ajuste de `mtry`, y confirma
+la explicación de partida: corregir en secuencia los errores llega mejor a la cola de viajes caros
+que promediar.
+
+Se probó también **combinar los dos modelos** con una media ponderada de sus predicciones. Si se
+equivocaran en viajes distintos, la media mejoraría a los dos. La media al 50 % da
+`r num(xg_mix$rmse_cv, 2)` €, y el mejor peso posible (`r pct(xg_wbest$peso_xgb, 0)` de XGBoost)
+`r num(xg_wbest$rmse_cv, 2)` €: `r if (xg_wbest$rmse_cv > xg_xgb$rmse_cv - 1) "no mejora al XGBoost solo en más de 1 €, así que no compensa añadir un segundo modelo" else "una mejora de más de 1 € sobre el XGBoost solo"`.
+
+<!-- Pendiente: RMSE público del envío con XGBoost (ver submissions/registro.md). -->
+
 ## Valoración del modelo actual
 
 ```{r valoracion-setup, include = FALSE}

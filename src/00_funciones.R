@@ -117,6 +117,21 @@ rf_ajustado <- function(entreno, nuevos) {
               min.node.size = RF_AJUSTADO$min.node.size, num.trees = RF_AJUSTADO$num.trees)
 }
 
+# XGBoost (08_modelo_xgb.R) ----------------------------------------------------------
+# XGBoost necesita una matriz numérica: cada factor se convierte en columnas 0/1
+# (one-hot), una por nivel. Como los factores conservan todos sus niveles, train,
+# test y cada fold producen exactamente las mismas columnas.
+matriz_xgb <- function(datos) {
+  vars <- predictores(datos)
+  factores <- names(Filter(is.factor, datos[vars]))
+  X <- Matrix::sparse.model.matrix(
+    ~ . - 1, data = datos[vars],
+    contrasts.arg = lapply(datos[factores], contrasts, contrasts = FALSE)
+  )
+  stopifnot(nrow(X) == nrow(datos))  # model.matrix no debe descartar filas con NA
+  X
+}
+
 # Fichero para Kaggle ------------------------------------------------------------
 # Comprueba el formato antes de escribir: una fila por cada ID de test, sin NA
 # y sin gastos negativos. Guarda submissions/AAAA-MM-DD_<nombre>.csv
