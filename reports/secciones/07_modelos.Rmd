@@ -304,13 +304,17 @@ lecturas:
 
 ```{r xgb-setup, include = FALSE}
 xg     <- readRDS(here("data", "processed", "08x_resultados.rds"))
+xg_tw  <- xg$ajustes$tweedie
+xg_ec  <- xg$ajustes$cuadratico
 xg_cmp <- xg$comparacion
-xg_rf  <- xg_cmp$rmse_cv[str_starts(xg_cmp$modelo, "Random")]
 xg_obj <- xg$objetivos
-xg_ar  <- xg$rejilla_arbol
-xg_az  <- xg$rejilla_azar
-xg_p   <- xg$params
 xg_obj_rmse <- function(patron) xg_obj$rmse_cv[str_detect(xg_obj$objetivo, patron)]
+xg_m   <- function(patron, campo = "rmse_cv") xg_cmp[[campo]][str_detect(xg_cmp$modelo, patron)]
+xg_rf  <- xg_m("^Random")
+
+# RMSE público de Kaggle (submissions/registro.md): se copia a mano tras cada envío
+pub <- c(baseline = 243.98, rf = 199.67, tweedie = 202.52, ec_sin_ajustar = 197.41,
+         ec = 200.86)
 ```
 
 ### Por qué un segundo método
@@ -332,150 +336,268 @@ equivoca más, como en los viajes caros, los árboles siguientes siguen corrigie
 Una diferencia importante con el bosque: **en el boosting el número de árboles sí puede
 sobreajustar**. Si se añaden rondas sin límite, el modelo acaba ajustando el ruido de train. Por
 eso el número de rondas es un hiperparámetro más, y se elige con validación cruzada: en cada
-combinación se entrena hasta `r num(max(xg$curva_final$rondas), 0)` rondas y se mide el RMSE cada
-100.
+combinación se entrena hasta 4.000 rondas y se mide el RMSE cada 100.
 
 XGBoost necesita una matriz numérica, así que cada factor se convierte en columnas 0/1, una por
 categoría (*one-hot*). Los datos son los mismos que los del *random forest* (los de la sección 6),
 con los mismos *folds*.
 
-### Ajuste por etapas
+### La función de pérdida
 
-Con tantos hiperparámetros, una rejilla completa sería demasiado grande. Se siguió el orden que
-recomienda la documentación de XGBoost: primero la función de pérdida, después la complejidad de
-cada árbol, después la aleatorización y por último la tasa de aprendizaje. En cada etapa se fija lo
-elegido en la anterior.
+Lo primero que hay que decidir es qué minimiza cada árbol. Se probaron tres familias:
 
-**1. Función de pérdida.** Además del error cuadrático, que minimiza directamente la métrica, se
-probaron las pérdidas Tweedie y Gamma, pensadas para objetivos positivos y muy asimétricos como el
-gasto: modelan el logaritmo de la media, así que captan bien relaciones multiplicativas (noches ×
-personas × precio) sin el problema del logaritmo del gasto visto en el baseline, porque predicen la
-media y no la mediana.
+- **Error cuadrático.** Minimiza directamente la métrica de la competición. La predicción se
+  construye **sumando euros**: cada árbol suma o resta una cantidad.
+- **Tweedie y Gamma.** Pensadas para objetivos positivos y muy asimétricos como el gasto. Trabajan
+  en escala logarítmica: cada árbol **multiplica** la predicción por un factor, lo que encaja con
+  cómo se forma el gasto (noches × personas × precio). A diferencia de modelar el logaritmo del
+  gasto, en teoría predicen la media y no la mediana. La potencia de la Tweedie fija cuánto se mira
+  el error "en relativo": cuanto mayor, menos pesa fallar por 1.000 € en un viaje caro.
 
 ```{r xgb-objetivos}
 xg_obj |>
   transmute(`Función de pérdida` = objetivo, `RMSE CV (€)` = num(rmse_cv, 2),
             Rondas = num(rondas, 0), `Desviación entre folds` = num(sd_folds, 1)) |>
-  kable(caption = "XGBoost con cada función de pérdida (profundidad 6, eta 0,02)", align = "lrrr")
+  kable(caption = "XGBoost con cada función de pérdida (profundidad 6, eta 0,02, sin ajustar el resto)",
+        align = "lrrr")
 ```
 
-`r if (xg$mejor_obj == "Error cuadrático") paste0("Las diferencias son pequeñas y, por la regla del margen de 1 €, se eligió el **error cuadrático**, la opción más simple: no añade ningún parámetro y optimiza la métrica tal cual.") else paste0("Se eligió **", xg$mejor_obj, "**, que mejora al error cuadrático en ", num(xg_obj_rmse("cuadr") - xg_obj$rmse_cv[xg_obj$objetivo == xg$mejor_obj], 1), " €, por encima del margen de 1 €.")`
-El patrón de la tabla tiene una explicación. La potencia de la Tweedie fija cómo crece la varianza
-con la media: cuanto mayor es, más se parece la pérdida a medir errores relativos, y menos pesa
-fallar por 1.000 € en un viaje caro. Con potencia 1,2 el modelo aprovecha la escala logarítmica
-(relaciones multiplicativas) pero sigue dando casi todo su peso a los errores grandes en euros, que
-son los que cuenta el RMSE. Con potencias mayores, y sobre todo con la Gamma, el modelo se acerca a
-ajustar errores relativos y empeora: es el mismo fenómeno por el que el logaritmo del gasto
-empeoraba el baseline.
+Por validación cruzada ganó la **Tweedie con potencia 1,2**, por
+`r num(xg_obj_rmse("cuadr") - xg_obj_rmse("1,2"), 1)` € sobre el error cuadrático. El patrón tiene
+sentido: con potencia 1,2 el modelo aprovecha la escala logarítmica pero sigue dando casi todo su
+peso a los errores grandes en euros; con potencias mayores, y sobre todo con la Gamma, se acerca a
+ajustar errores relativos y empeora, por el mismo motivo que el logaritmo del gasto empeoraba el
+baseline. Con esa pérdida se ajustaron los demás hiperparámetros y se hizo un envío. Lo que pasó
+en Kaggle (más abajo) obligó a ajustar también el error cuadrático, así que las dos versiones
+quedan documentadas.
 
-**2. Complejidad de cada árbol.** La profundidad máxima (`max_depth`) decide cuántas variables
-puede combinar un árbol: con profundidad 3, como mucho interacciones de tres variables. El peso
-mínimo de una hoja (`min_child_weight`) es el equivalente del tamaño mínimo de hoja del bosque,
-con un matiz: no cuenta viajes, sino la suma de las segundas derivadas de la pérdida. Con error
-cuadrático cada viaje pesa 1 y la cuenta coincide; con Tweedie o Gamma, que trabajan en escala
-logarítmica, cada viaje pesa del orden de su gasto previsto, unos 100. En una primera ejecución con
-valores de 1 a 10 el resultado era idéntico, porque ningún viaje pesa tan poco; por eso la rejilla
-usa valores en la escala de la pérdida elegida, equivalentes a hojas de ~0, ~5 y ~20 viajes.
+### Ajuste del resto de hiperparámetros
+
+Con tantos hiperparámetros, una rejilla completa sería demasiado grande. Se siguió el orden que
+recomienda la documentación de XGBoost, fijando en cada etapa lo elegido en la anterior:
+
+1. **Complejidad de cada árbol**: la profundidad máxima (`max_depth`), que decide cuántas
+   variables puede combinar un árbol, y el peso mínimo de una hoja (`min_child_weight`), el
+   equivalente del tamaño mínimo de hoja del bosque. El peso no cuenta viajes sino la suma de las
+   segundas derivadas de la pérdida: con error cuadrático cada viaje pesa 1, pero con Tweedie pesa
+   del orden de su gasto previsto, unos 100. En una primera ejecución con valores de 1 a 10 la
+   Tweedie daba resultados idénticos, porque ningún viaje pesa tan poco; por eso la rejilla usa
+   valores en la escala de cada pérdida, equivalentes a hojas de ~0, ~5 y ~20 viajes.
+2. **Aleatorización**: la fracción de variables (`colsample_bytree`, la idea de `mtry`) y de
+   viajes (`subsample`) con que se entrena cada árbol.
+3. **Tasa de aprendizaje**: `eta` = 0,01 frente a 0,02, aceptando el cambio solo si mejora más de
+   1 €.
+
+Las tablas muestran la rejilla del modelo final, con Tweedie (la del error cuadrático se guarda
+en `08x_resultados.rds`):
 
 ```{r xgb-arbol}
-xg_ar |>
-  mutate(celda = paste0(num(rmse_cv, 1), " (", rondas, ")")) |>
+xg_tw$rejilla_arbol |>
+  mutate(celda = paste0(num(rmse_cv, 1), " (", num(rondas, 0), ")")) |>
   select(max_depth, min_child_weight, celda) |>
   pivot_wider(names_from = min_child_weight, values_from = celda, names_prefix = "Peso mínimo ") |>
   rename(Profundidad = max_depth) |>
-  kable(caption = "RMSE CV (€) y, entre paréntesis, número de rondas óptimo según la complejidad de los árboles",
+  kable(caption = "Tweedie: RMSE CV (€) y, entre paréntesis, número de rondas óptimo según la complejidad de los árboles",
         align = "rrrr")
 ```
 
 ```{r xgb-arbol-cifras, include = FALSE}
-xg_ar_c <- function(p, w) xg_ar |> filter(max_depth == p, min_child_weight == w)
-xg_ar_best3 <- xg_ar |> filter(max_depth == 3) |> slice_min(rmse_cv, n = 1)
+xg_ar_c <- function(p, w) xg_tw$rejilla_arbol |> filter(max_depth == p, min_child_weight == w)
+xg_ar_best3 <- xg_tw$rejilla_arbol |> filter(max_depth == 3) |> slice_min(rmse_cv, n = 1)
 ```
 
-La tabla muestra una **interacción**, que es precisamente lo que justifica probar las
-combinaciones y no un parámetro cada vez. Con árboles poco profundos (3 o 4 niveles) lo mejor es no
-limitar las hojas; a medida que crece la profundidad hace falta exigir hojas más grandes para no
-sobreajustar: con profundidad 6 el peso mínimo baja el RMSE de
-`r num(xg_ar_c(6, 1)$rmse_cv, 1)` a `r num(xg_ar_c(6, 500)$rmse_cv, 1)` €, y con profundidad 8 los
-árboles sobreajustan con cualquier peso. Las tres mejores opciones (profundidad 6 con peso 500,
-profundidad 3 y profundidad 4) quedan a menos de 1 €; se eligió **profundidad
-`r xg_p$max_depth` con peso `r num(xg_p$min_child_weight, 0)`**, la de menor RMSE, que además
-necesita `r num(xg_ar_c(xg_p$max_depth, xg_p$min_child_weight)$rondas, 0)` rondas en lugar de
-`r num(xg_ar_best3$rondas, 0)`. En todos los casos los árboles son mucho
-más pequeños que los del bosque: el boosting gana sumando muchas correcciones pequeñas.
-
-**3. Aleatorización.** Como en el bosque, cada árbol puede ver solo una parte de las variables
-(`colsample_bytree`, la idea de `mtry`) y de los viajes (`subsample`). Introduce diversidad entre
-árboles y reduce el sobreajuste.
+La tabla muestra una **interacción**, que es lo que justifica probar las combinaciones y no un
+parámetro cada vez. Con árboles poco profundos (3 o 4 niveles) lo mejor es no limitar las hojas; a
+medida que crece la profundidad hace falta exigir hojas más grandes para no sobreajustar: con
+profundidad 6 el peso mínimo baja el RMSE de `r num(xg_ar_c(6, 1)$rmse_cv, 1)` a
+`r num(xg_ar_c(6, 500)$rmse_cv, 1)` €, y con profundidad 8 los árboles sobreajustan con cualquier
+peso. Las tres mejores opciones quedan a menos de 1 €; se eligió la de menor RMSE, profundidad
+`r xg_tw$params$max_depth` con peso `r num(xg_tw$params$min_child_weight, 0)`, que además necesita
+`r num(xg_ar_c(6, 500)$rondas, 0)` rondas en lugar de `r num(xg_ar_best3$rondas, 0)`.
 
 ```{r xgb-azar}
-xg_az |>
-  mutate(celda = paste0(num(rmse_cv, 1), " (", rondas, ")")) |>
+xg_tw$rejilla_azar |>
+  mutate(celda = paste0(num(rmse_cv, 1), " (", num(rondas, 0), ")")) |>
   select(colsample_bytree, subsample, celda) |>
   pivot_wider(names_from = subsample, values_from = celda, names_prefix = "Viajes ") |>
   mutate(colsample_bytree = pct(colsample_bytree, 0)) |>
   rename(`Variables por árbol` = colsample_bytree) |>
-  kable(caption = "RMSE CV (€) y número de rondas según la fracción de variables y de viajes de cada árbol",
+  kable(caption = "Tweedie: RMSE CV (€) y número de rondas según la fracción de variables y de viajes de cada árbol",
         align = "rrrr")
 ```
 
 Entrenar cada árbol con el 80 % de los viajes es lo mejor en todas las filas. Con las variables
 ocurre lo mismo que con `mtry` en el bosque: si cada árbol solo ve el 30 % de ellas, las noches
-faltan en muchos árboles y el modelo empeora claramente; entre el 60 % y el 90 % la diferencia es de
-céntimos, y se tomó el 90 %.
+faltan en muchos árboles y el modelo empeora claramente. La tasa de aprendizaje más baja
+(`eta` = 0,01) no mejora más de 1 € y se mantuvo 0,02, que tarda la mitad.
 
-**4. Tasa de aprendizaje.** Con una tasa más baja cada árbol corrige menos y hacen falta más
-rondas. Pasar de `eta` = 0,02 a 0,01 dio `r num(xg$eta$rmse_cv[xg$eta$eta == 0.01], 2)` € frente a
-`r num(xg$eta$rmse_cv[xg$eta$eta == 0.02], 2)` €;
-`r if (xg_p$eta == 0.01) "la mejora supera 1 €, así que se adoptó" else "la diferencia no llega a 1 €, así que se mantuvo 0,02, que tarda la mitad"`.
-
-```{r xgb-curva, fig.cap = "RMSE de validación cruzada del modelo elegido según el número de rondas. A diferencia del random forest, el error vuelve a subir si se añaden demasiadas rondas.", fig.height = 3.2, out.width = "75%"}
-ggplot(xg$curva_final, aes(rondas, rmse_cv)) +
-  geom_line(colour = "steelblue") +
-  geom_vline(xintercept = xg$rondas, linetype = "dashed", colour = "red") +
-  labs(x = "Rondas (árboles)", y = "RMSE CV (€)") +
-  theme_minimal()
+```{r xgb-elegidos}
+xg_conf <- function(a) {
+  p <- a$params
+  c(`Profundidad` = p$max_depth, `Peso mínimo de hoja` = num(p$min_child_weight, 0),
+    `Variables por árbol` = pct(p$colsample_bytree, 0), `Viajes por árbol` = pct(p$subsample, 0),
+    `Tasa de aprendizaje` = num(p$eta, 2), `Rondas` = num(a$rondas, 0),
+    `RMSE CV (€)` = num(a$cv_final$rmse, 2),
+    `Error medio, real − predicción (€)` = num(xg_m(if (p$objective == "reg:tweedie") "Tweedie ajustado" else "cuadrático ajustado", "sesgo"), 1))
+}
+tibble(` ` = names(xg_conf(xg_tw)), `Tweedie (1,2)` = xg_conf(xg_tw), `Error cuadrático` = xg_conf(xg_ec)) |>
+  kable(caption = "Configuración elegida con cada pérdida", align = "lrr")
 ```
 
-El modelo elegido usa la pérdida `r if (xg$mejor_obj == "Error cuadrático") "de error cuadrático" else xg$mejor_obj`, profundidad `r xg_p$max_depth`, peso mínimo
-`r xg_p$min_child_weight`, el `r pct(xg_p$colsample_bytree, 0)` de las variables y el
-`r pct(xg_p$subsample, 0)` de los viajes por árbol, `eta` = `r num(xg_p$eta, 2)` y
-**`r num(xg$rondas, 0)` rondas**, que es donde la curva toca fondo. Pasado ese punto el error sube
-despacio (`r num(tail(xg$curva_final$rmse_cv, 1), 1)` € con
-`r num(tail(xg$curva_final$rondas, 1), 0)` rondas): cada ronda de más empieza a ajustar el ruido de
-train. Con pocas rondas el modelo aún no ha aprendido lo suficiente
-(`r num(xg$curva_final$rmse_cv[xg$curva_final$rondas == 300], 0)` € con 300).
+```{r xgb-sesgo, include = FALSE}
+xg_sesgo_tw <- xg_m("Tweedie ajustado", "sesgo")
+xg_coste_sesgo <- sqrt(xg_tw$cv_final$rmse^2 + xg_sesgo_tw^2) - xg_tw$cv_final$rmse
+```
+
+Las dos pérdidas llegan a configuraciones parecidas: **árboles pequeños** (profundidad
+`r xg_tw$params$max_depth` con Tweedie, `r xg_ec$params$max_depth` con error cuadrático), mucho más
+que los del bosque, porque el boosting gana sumando muchas correcciones pequeñas. La diferencia está
+en la última fila: **la Tweedie predice de media `r num(xg_sesgo_tw, 1)` € por debajo del gasto
+real** (un `r pct(xg_sesgo_tw / mean(xg$oof$real), 1)` del gasto medio); el error cuadrático, sin
+sesgo. Trabajar en escala logarítmica encoge las correcciones de los árboles hacia el centro, y en
+euros eso resta más en los viajes caros. Es un sesgo real pero pequeño: en RMSE cuesta
+`r num(xg_coste_sesgo, 1)` €.
+
+```{r xgb-curva, fig.cap = "RMSE de validación cruzada de las dos versiones según el número de rondas. Con Tweedie el error toca fondo pronto y vuelve a subir; con error cuadrático, que avanza en euros con árboles más pequeños, baja más despacio y se estabiliza.", fig.height = 3.2, out.width = "75%"}
+bind_rows(xg_tw$cv_final$curva |> mutate(perdida = "Tweedie (1,2)"),
+          xg_ec$cv_final$curva |> mutate(perdida = "Error cuadrático")) |>
+  filter(rondas >= 300) |>
+  ggplot(aes(rondas, rmse_cv, colour = perdida)) +
+  geom_line() +
+  geom_vline(xintercept = c(xg_tw$rondas, xg_ec$rondas), linetype = "dashed", colour = "grey50") +
+  labs(x = "Rondas (árboles)", y = "RMSE CV (€)", colour = NULL) +
+  theme_minimal() + theme(legend.position = "top")
+```
+
+Las dos pérdidas reparten el error de forma distinta según el gasto del viaje:
+
+```{r xgb-tramos-setup, include = FALSE}
+xg_oof <- xg$oof
+xg_cortes <- quantile(xg_oof$real, c(0, .25, .5, .75, .95, 1))
+xg_tramos <- xg_oof |>
+  mutate(tramo = cut(real, xg_cortes, include.lowest = TRUE,
+                     labels = c("25 % más baratos", "25-50 %", "50-75 %", "75-95 %", "5 % más caros"))) |>
+  group_by(tramo) |>
+  summarise(Viajes = n(), tw = rmse(real, pred), ec = rmse(real, pred_cuadratico), rf = rmse(real, pred_rf),
+            sesgo_tw = mean(real - pred), sesgo_ec = mean(real - pred_cuadratico))
+xg_caros <- xg_tramos |> slice_tail(n = 1)
+```
+
+```{r xgb-tramos}
+xg_tramos |>
+  transmute(`Tramo de gasto real` = as.character(tramo), Viajes = num(Viajes, 0),
+            `XGBoost Tweedie` = num(tw, 0), `XGBoost error cuadrático` = num(ec, 0),
+            `Random forest` = num(rf, 0),
+            `Error medio Tweedie` = num(sesgo_tw, 0), `Error medio cuadrático` = num(sesgo_ec, 0)) |>
+  kable(caption = "RMSE de validación cruzada (€) de los tres modelos según el gasto real del viaje, y error medio (real − predicción)",
+        align = "lrrrrrr")
+```
+
+La Tweedie tiene el menor error en los cuatro primeros tramos, el 95 % de los viajes; en el 5 % más
+caro el error cuadrático la supera por poco (`r num(xg_caros$ec, 0)` frente a
+`r num(xg_caros$tw, 0)` €), porque se queda algo menos corto. Los dos XGBoost mejoran al bosque en
+todos los tramos.
+
+### Lo que dijo Kaggle
+
+```{r xgb-kaggle-setup, include = FALSE}
+xg_env <- tibble(
+  `Envío` = c("Baseline (random forest por defecto)", "Random forest ajustado",
+              "XGBoost Tweedie ajustado", "XGBoost error cuadrático sin ajustar",
+              "XGBoost error cuadrático ajustado"),
+  cv  = c(mod_rmse("^Random Forest \\(euros"), aj$cv_final$rmse, xg_tw$cv_final$rmse,
+          xg_obj_rmse("cuadr"), xg_ec$cv_final$rmse),
+  pub = unname(pub[c("baseline", "rf", "tweedie", "ec_sin_ajustar", "ec")])
+)
+# ¿Cuánto varía la diferencia entre dos modelos en una muestra de 755 viajes, como
+# la mitad pública? Submuestras de las predicciones fuera de fold.
+set.seed(SEMILLA)
+xg_sim <- replicate(5000, {
+  i <- sample(nrow(xg_oof), 755)
+  c(xgb_rf = rmse(xg_oof$real[i], xg_oof$pred[i]) - rmse(xg_oof$real[i], xg_oof$pred_rf[i]),
+    tw_ec  = rmse(xg_oof$real[i], xg_oof$pred[i]) - rmse(xg_oof$real[i], xg_oof$pred_cuadratico[i]))
+})
+xg_sd_xgb_rf <- sd(xg_sim["xgb_rf", ])
+xg_p_pierde  <- mean(xg_sim["xgb_rf", ] >= pub[["tweedie"]] - pub[["rf"]])
+```
+
+La validación cruzada da una estimación del error con viajes que el modelo no ha visto, pero la
+prueba real es el test. Se hicieron cinco envíos a Kaggle, cuya clasificación pública usa la mitad
+del test (unos 750 viajes):
+
+```{r xgb-kaggle}
+xg_env |>
+  transmute(`Envío`, `RMSE CV (€)` = num(cv, 2),
+            `RMSE público (€)` = if_else(is.na(pub), "pendiente", num(pub, 2)),
+            `Diferencia (€)` = if_else(is.na(pub), "—", num(pub - cv, 1))) |>
+  kable(caption = "Validación cruzada frente a la clasificación pública de Kaggle",
+        align = "lrrr")
+```
+
+Hay dos hechos en la tabla:
+
+- **La nota pública siempre sale peor que la validación cruzada**, con todos los modelos. Esa mitad
+  del test es más difícil que nuestros viajes de train; lo más probable es que tenga más viajes
+  caros o alguno extremo. Con 750 viajes, uno solo de 6.000 € fallado por 3.000 € sube el RMSE unos
+  30 €. Afecta a todos los modelos y no se corrige ajustando ninguno.
+- **Los cuatro últimos envíos quedan en la pública casi empatados**
+  (`r num(min(pub[-1], na.rm = TRUE), 1)`-`r num(max(pub[-1], na.rm = TRUE), 1)` €), aunque en
+  validación cruzada el XGBoost gana al bosque por 14-17 €.
+
+La segunda observación llevó a una interpretación equivocada que conviene contar. Tras el envío de
+la Tweedie (peor que el bosque en la pública) se pensó que la culpa era su sesgo, y el error
+cuadrático sin ajustar, enviado para comprobarlo, sacó mejor nota. Pero el error cuadrático ya
+ajustado, con mejor validación cruzada, sacó `r num(pub[["ec"]] - pub[["ec_sin_ajustar"]], 1)` € más
+que el sin ajustar: dos modelos casi idénticos separados por más de 3 € en sentido contrario al de
+la validación cruzada. **Las diferencias de unos pocos euros entre modelos en la nota pública son
+ruido.** Se puede cuantificar: tomando muchas muestras de 755 viajes de las predicciones fuera de
+*fold*, la diferencia de RMSE entre el XGBoost y el bosque varía con una desviación típica de
+`r num(xg_sd_xgb_rf, 1)` €. Con una medida tan ruidosa, la nota pública no permite ordenar modelos
+que en validación cruzada se separan por menos de unos 20 €.
+
+Antes de concluir esto se descartaron otras explicaciones: los ficheros eran correctos (los 1.509
+viajes, en orden, con predicciones dentro del rango visto en validación cruzada) y train y test no
+se distinguen (un modelo entrenado para separarlos acierta como el azar, AUC = 0,51). Lo que queda
+sin explicar es que el XGBoost no gane al bosque en la mitad pública: si esa mitad fuera como
+nuestros datos, ocurriría solo en un `r pct(xg_p_pierde, 0)` de las muestras. Lo más probable es que
+contenga algunos viajes atípicos que perjudican a todos los XGBoost por igual; con los datos
+disponibles no se puede saber cuáles.
+
+**Decisión: el modelo final es el XGBoost con pérdida Tweedie**, el mejor en validación cruzada,
+siguiendo la regla de todo el proyecto: la validación cruzada, con 6.034 viajes, es una estimación
+del error ocho veces mayor que la mitad pública, y la clasificación final se calcula con la otra
+mitad del test, que tendrá su propio azar. Como Kaggle permite elegir dos envíos para la
+clasificación final, el segundo será un modelo de otra familia, el *random forest* ajustado, para
+no depender de un solo tipo de modelo.
+
+La lección de método es que **una sola nota pública con 750 viajes es una medida muy ruidosa**, y
+reaccionar a ella cuesta envíos y lleva a conclusiones que el siguiente envío desmiente. Sirve para
+comprobar que un fichero es correcto y que el nivel del error es razonable, no para elegir entre
+modelos que se diferencian en pocos euros.
 
 ### XGBoost frente al random forest
 
 ```{r xgb-comparacion}
 xg_cmp |>
+  filter(!str_starts(modelo, "Media")) |>
   transmute(Modelo = modelo, `RMSE CV (€)` = num(rmse_cv, 2),
             `RMSE por fold` = map_chr(por_fold, \(p) paste(num(p, 0), collapse = " · ")),
-            `Desviación entre folds` = num(sd_folds, 1),
+            `Error medio (€)` = num(sesgo, 1),
             `Folds en que mejora al RF` = if_else(str_starts(modelo, "Random"), "—",
                                                   as.character(folds_mejora_rf))) |>
   kable(caption = "Random forest y XGBoost ajustados, con los mismos datos y folds", align = "lrlrr")
 ```
 
 ```{r xgb-cifras, include = FALSE}
-xg_xgb  <- xg_cmp |> filter(str_starts(modelo, "XGBoost"))
-xg_mix  <- xg_cmp |> filter(str_starts(modelo, "Media"))
-xg_wbest <- xg$combinacion |> slice_min(rmse_cv, n = 1)
+xg_wbest <- xg$combinacion |> filter(xgb == "tweedie") |> slice_min(rmse_cv, n = 1)
 ```
 
-El XGBoost ajustado obtiene **`r num(xg_xgb$rmse_cv, 2)` €** de RMSE de validación cruzada, frente a
-`r num(xg_rf, 2)` € del *random forest*: `r num(xg_rf - xg_xgb$rmse_cv, 1)` € menos, y mejora en
-`r xg_xgb$folds_mejora_rf` de los 5 *folds*. Es la mayor mejora desde el ajuste de `mtry`, y confirma
-la explicación de partida: corregir en secuencia los errores llega mejor a la cola de viajes caros
-que promediar.
-
-Se probó también **combinar los dos modelos** con una media ponderada de sus predicciones. Si se
-equivocaran en viajes distintos, la media mejoraría a los dos. La media al 50 % da
-`r num(xg_mix$rmse_cv, 2)` €, y el mejor peso posible (`r pct(xg_wbest$peso_xgb, 0)` de XGBoost)
-`r num(xg_wbest$rmse_cv, 2)` €: `r if (xg_wbest$rmse_cv > xg_xgb$rmse_cv - 1) "no mejora al XGBoost solo en más de 1 €, así que no compensa añadir un segundo modelo" else "una mejora de más de 1 € sobre el XGBoost solo"`.
-
-<!-- Pendiente: RMSE público del envío con XGBoost (ver submissions/registro.md). -->
+El XGBoost Tweedie obtiene **`r num(xg_tw$cv_final$rmse, 2)` €** de RMSE de validación cruzada,
+frente a `r num(xg_rf, 2)` € del *random forest*: `r num(xg_rf - xg_tw$cv_final$rmse, 1)` € menos, y
+mejora en `r xg_m("Tweedie ajustado", "folds_mejora_rf")` de los 5 *folds*. Es la mayor mejora desde
+el ajuste de `mtry`. Combinar el XGBoost con el bosque mediante una media ponderada de sus
+predicciones no compensa: el mejor peso (`r pct(xg_wbest$peso_xgb, 0)` de XGBoost) mejora
+`r num(xg_tw$cv_final$rmse - xg_wbest$rmse_cv, 1)` €, por debajo del margen de 1 €.
 
 ## Valoración del modelo final
 
@@ -494,7 +616,7 @@ val_d  <- val$por_destino
 ```
 
 Un RMSE por sí solo no dice si el modelo es bueno: hace falta saber **bueno comparado con qué**.
-Siguiendo lo visto en clase, el modelo final, el XGBoost ajustado, se valora con tres preguntas
+Siguiendo lo visto en clase, el modelo final, el XGBoost con pérdida Tweedie, se valora con tres preguntas
 (`src/09_valoracion.R`): ¿se parece el error en train al error en test?, ¿cómo de grande es el
 error frente a la variabilidad y la escala del gasto?, y ¿dónde y cómo se equivoca? En cada una se
 compara con el *random forest* ajustado, con los mismos datos y *folds*, para ver qué ha cambiado
@@ -562,10 +684,10 @@ val$tabla |>
   que pasa con los viajes caros. Frente al bosque mejoran todas las cifras del error, desde la
   mediana (`r num(val_arf$mediana, 0)` → `r num(val_a$mediana, 0)` €) hasta el máximo
   (`r num(val_arf$max, 0)` → `r num(val_a$max, 0)` €).
-- **Sin sesgo global.** El error medio es de `r num(val_e$media, 1)` €: el modelo no predice
-  sistemáticamente ni por encima ni por debajo. La mediana del error, `r num(val_e$mediana, 1)` €,
-  cuenta el matiz: en el viaje típico predice un poco por encima, y lo compensa quedándose corto en
-  los viajes caros.
+- **Sesgo pequeño.** El error medio es de `r num(val_e$media, 1)` €: el modelo predice de media algo
+  por debajo del gasto real (un `r pct(val_e$media / val_y$media, 1)` del gasto medio), el coste de trabajar en escala logarítmica
+  (ver la pérdida Tweedie), que en RMSE supone menos de 1 €. La mediana del error, `r num(val_e$mediana, 1)` €, cuenta el
+  matiz: en el viaje típico predice un poco por encima, y se queda corto en los viajes caros.
 
 ### Dónde se equivoca
 
@@ -661,7 +783,7 @@ distinta en cada modelo, por eso estas medidas sirven para describir, no para de
 ### Lectura
 
 - **Fortalezas.** Explica el `r pct(val_c$r2_cv, 0)` de la varianza fuera de muestra; para el viaje
-  típico se equivoca en unas decenas de euros; no tiene sesgo global; mejora al *random forest* en
+  típico se equivoca en unas decenas de euros; su sesgo es pequeño; mejora al *random forest* en
   todos los tramos de gasto y en los cinco *folds*; y su error está bien estimado y es estable entre
   *folds*.
 - **Límite.** Sigue subestimando los viajes caros, que son pocos pero dominan el RMSE. En parte es

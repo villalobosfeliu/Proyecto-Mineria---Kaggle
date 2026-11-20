@@ -193,14 +193,14 @@ ajustes <- list(tweedie = ajustar(mejor_obj), cuadratico = ajustar("Error cuadr�
 map(ajustes, \(a) c(a$params[c("objective", "max_depth", "min_child_weight", "colsample_bytree",
                                  "subsample", "eta")], rondas = a$rondas, rmse_cv = a$cv_final$rmse))
 
-# El Tweedie ajustado es XGB_AJUSTADO en 00_funciones.R; el error cuadrático, XGB_CUADRATICO.
+# En 00_funciones.R: XGB_TWEEDIE (el modelo final, xgb_ajustado) y XGB_CUADRATICO.
 comprobar <- function(a, ref) {
   ok <- isTRUE(all.equal(a$params[order(names(a$params))],
                          ref[sort(setdiff(names(ref), "nrounds"))])) && ref$nrounds == a$rondas
   if (!ok) warning("La elección (", a$objetivo, ") no coincide con 00_funciones.R: actualizarlo")
 }
-comprobar(ajustes$tweedie, XGB_AJUSTADO)
-if (exists("XGB_CUADRATICO")) comprobar(ajustes$cuadratico, XGB_CUADRATICO)
+comprobar(ajustes$tweedie, XGB_TWEEDIE)
+comprobar(ajustes$cuadratico, XGB_CUADRATICO)
 
 # 5. Comparación con el random forest y combinación -----------------------------------
 # Mismos folds, así que la comparación es emparejada (fold a fold). Además se
