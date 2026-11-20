@@ -193,13 +193,32 @@ ajustes <- list(tweedie = ajustar(mejor_obj), cuadratico = ajustar("Error cuadr�
 map(ajustes, \(a) c(a$params[c("objective", "max_depth", "min_child_weight", "colsample_bytree",
                                  "subsample", "eta")], rondas = a$rondas, rmse_cv = a$cv_final$rmse))
 
-# En 00_funciones.R: XGB_TWEEDIE (el modelo final, xgb_ajustado) y XGB_CUADRATICO.
-comprobar <- function(a, ref) {
+# 4b. Corrección del sesgo de la Tweedie ---------------------------------------------
+# La Tweedie predice de media unos 8 € por debajo del gasto real: trabaja en escala
+# logarítmica y el ajuste encoge las correcciones de los árboles hacia el centro.
+# Se corrige multiplicando todas las predicciones por un único factor, gasto medio
+# real / predicción media. Es un hiperparámetro más y se estima con validación
+# cruzada: para evaluarlo sin trampa, el factor de cada fold se calcula solo con
+# las predicciones fuera de fold de los otros cuatro.
+oof_tw     <- ajustes$tweedie$cv_final$oof
+factor_k   <- sapply(1:5, \(k) mean(y[fold != k]) / mean(oof_tw[fold != k]))
+oof_tw_cal <- oof_tw * factor_k[fold]
+factor_cal <- mean(y) / mean(oof_tw)   # el que se aplica al modelo final
+calibracion <- list(factor = factor_cal, factor_fold = factor_k,
+                    rmse_sin = rmse(y, oof_tw), rmse_con = rmse(y, oof_tw_cal),
+                    sesgo_sin = mean(y - oof_tw), sesgo_con = mean(y - oof_tw_cal))
+str(calibracion)
+
+# En 00_funciones.R: XGB_TWEEDIE (el modelo final, xgb_ajustado, con su factor de
+# calibración) y XGB_CUADRATICO.
+comprobar <- function(a, ref, factor = NULL) {
   ok <- isTRUE(all.equal(a$params[order(names(a$params))],
-                         ref[sort(setdiff(names(ref), "nrounds"))])) && ref$nrounds == a$rondas
+                         ref[sort(setdiff(names(ref), c("nrounds", "calibracion")))])) &&
+    ref$nrounds == a$rondas &&
+    (is.null(factor) || isTRUE(all.equal(round(factor, 4), ref$calibracion)))
   if (!ok) warning("La elección (", a$objetivo, ") no coincide con 00_funciones.R: actualizarlo")
 }
-comprobar(ajustes$tweedie, XGB_TWEEDIE)
+comprobar(ajustes$tweedie, XGB_TWEEDIE, factor_cal)
 comprobar(ajustes$cuadratico, XGB_CUADRATICO)
 
 # 5. Comparación con el random forest y combinación -----------------------------------
@@ -217,9 +236,10 @@ combinacion
 por_fold <- function(p) sapply(1:5, \(k) rmse(y[fold == k], p[fold == k]))
 media <- function(a) (p_rf + a$cv_final$oof) / 2
 comparacion <- tibble(
-  modelo   = c("Random forest ajustado", "XGBoost Tweedie ajustado", "XGBoost error cuadrático ajustado",
+  modelo   = c("Random forest ajustado", "XGBoost Tweedie ajustado", "XGBoost Tweedie calibrado",
+               "XGBoost error cuadrático ajustado",
                "Media RF + XGBoost Tweedie (50/50)", "Media RF + XGBoost error cuadrático (50/50)"),
-  oof      = list(p_rf, ajustes$tweedie$cv_final$oof, ajustes$cuadratico$cv_final$oof,
+  oof      = list(p_rf, oof_tw, oof_tw_cal, ajustes$cuadratico$cv_final$oof,
                   media(ajustes$tweedie), media(ajustes$cuadratico))
 ) |>
   mutate(rmse_cv  = map_dbl(oof, \(p) rmse(y, p)),
@@ -232,13 +252,13 @@ comparacion |> select(-por_fold)
 
 # 6. Modelos finales y envíos -----------------------------------------------------------
 vars <- predictores(d)
-entrenar_final <- function(a, sufijo) {
+entrenar_final <- function(a, sufijos, factores = 1) {
   set.seed(SEMILLA)
   m <- xgb.train(params = c(a$params, nthread = HILOS),
                  data = xgb.DMatrix(X, label = y), nrounds = a$rondas, verbose = 0)
   pred <- pmax(predict(m, xgb.DMatrix(X_all[!train, ])), 0)  # el error cuadrático puede dar < 0
   print(summary(pred))
-  escribir_submission(d$ID[!train], pred, sufijo)
+  walk2(sufijos, factores, \(s, f) escribir_submission(d$ID[!train], pred * f, s))
   # Importancia por ganancia (cuánto reduce el error cada variable), agregando
   # las columnas one-hot de cada factor en su variable original.
   imp <- xgb.importance(model = m) |> as_tibble() |>
@@ -246,7 +266,9 @@ entrenar_final <- function(a, sufijo) {
     group_by(variable) |> summarise(ganancia = sum(Gain)) |> arrange(desc(ganancia))
   list(pred_test = summary(pred), media_test = mean(pred), importancia = imp)
 }
-finales <- list(tweedie    = entrenar_final(ajustes$tweedie, "xgb"),
+# Tweedie: sin corregir (el que se envió) y calibrada (el modelo final)
+finales <- list(tweedie    = entrenar_final(ajustes$tweedie, c("xgb", "xgb_tweedie_calibrado"),
+                                            c(1, factor_cal)),
                 cuadratico = entrenar_final(ajustes$cuadratico, "xgb_cuadratico_ajustado"))
 map(finales, "media_test"); mean(y)
 
@@ -260,9 +282,9 @@ saveRDS(
        eta = ajustes$tweedie$eta, params = ajustes$tweedie$params, rondas = ajustes$tweedie$rondas,
        curva_final = ajustes$tweedie$cv_final$curva,
        cv_final = ajustes$tweedie$cv_final[c("rmse", "rmse_sd", "por_fold")],
-       oof = tibble(ID = ids, real = y, pred = ajustes$tweedie$cv_final$oof,
+       oof = tibble(ID = ids, real = y, fold = fold, pred = oof_tw, pred_calibrado = oof_tw_cal,
                     pred_cuadratico = ajustes$cuadratico$cv_final$oof, pred_rf = p_rf),
-       ajustes = map(ajustes, quitar_oof),
+       ajustes = map(ajustes, quitar_oof), calibracion = calibracion,
        comparacion = comparacion, combinacion = combinacion,
        importancia = finales$tweedie$importancia, finales = finales),
   here("data", "processed", "08x_resultados.rds")
