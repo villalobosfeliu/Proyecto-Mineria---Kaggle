@@ -138,7 +138,7 @@ emb <- readRDS(here("data", "processed", "05b_resultados.rds"))
 emb_t <- emb$embedded
 emb_mejor_sub <- emb_t |> filter(variables < max(variables)) |> slice_min(rmse_cv, n = 1)
 
-# Importancia del modelo actual (RF ajustado + variables nuevas), de 09_valoracion.R
+# Importancia del random forest ajustado con las variables nuevas, de 09_valoracion.R
 emb_imp <- readRDS(here("data", "processed", "09_resultados.rds"))$importancia
 emb_n80 <- which(emb_imp$acumulada >= 0.8)[1]
 emb_n90 <- which(emb_imp$acumulada >= 0.9)[1]
@@ -149,7 +149,7 @@ La pregunta inversa también hay que responderla. El *random forest* calcula cu�
 variable (la reducción de error que consiguen los cortes que hace con ella), y el diagrama de
 Pareto muestra que esa importancia está muy concentrada:
 
-```{r features-pareto, fig.cap = "Diagrama de Pareto de la importancia de las variables en el modelo actual (25 primeras de 98). Barras: parte de la importancia total de cada variable; línea: importancia acumulada. En naranja, las variables creadas en este apartado.", fig.height = 4.5, out.width = "100%"}
+```{r features-pareto, fig.cap = "Diagrama de Pareto de la importancia de las variables en el random forest ajustado (25 primeras de 98). Barras: parte de la importancia total de cada variable; línea: importancia acumulada. En naranja, las variables creadas en este apartado.", fig.height = 4.5, out.width = "100%"}
 emb_imp |>
   slice_head(n = 25) |>
   mutate(variable = fct_inorder(variable),
