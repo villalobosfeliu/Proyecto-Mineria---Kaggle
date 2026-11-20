@@ -440,7 +440,11 @@ ggplot(xg$curva_final, aes(rondas, rmse_cv)) +
 El modelo elegido usa la pérdida `r if (xg$mejor_obj == "Error cuadrático") "de error cuadrático" else xg$mejor_obj`, profundidad `r xg_p$max_depth`, peso mínimo
 `r xg_p$min_child_weight`, el `r pct(xg_p$colsample_bytree, 0)` de las variables y el
 `r pct(xg_p$subsample, 0)` de los viajes por árbol, `eta` = `r num(xg_p$eta, 2)` y
-**`r num(xg$rondas, 0)` rondas**, que es donde la curva toca fondo.
+**`r num(xg$rondas, 0)` rondas**, que es donde la curva toca fondo. Pasado ese punto el error sube
+despacio (`r num(tail(xg$curva_final$rmse_cv, 1), 1)` € con
+`r num(tail(xg$curva_final$rondas, 1), 0)` rondas): cada ronda de más empieza a ajustar el ruido de
+train. Con pocas rondas el modelo aún no ha aprendido lo suficiente
+(`r num(xg$curva_final$rmse_cv[xg$curva_final$rondas == 300], 0)` € con 300).
 
 ### XGBoost frente al random forest
 
