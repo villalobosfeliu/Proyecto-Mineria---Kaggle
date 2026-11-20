@@ -2,8 +2,7 @@
 # 08_modelo_xgb.R - Gradient boosting (XGBoost) ajustado por validación cruzada
 # Proyecto: ETR Travel Spending Prediction (Grupo 4)
 #
-# Entrada: data/processed/05_datos.rds, data/processed/folds.rds,
-#          data/processed/09_resultados.rds (predicciones fuera de fold del RF)
+# Entrada: data/processed/05_datos.rds, data/processed/folds.rds
 # Salida:  data/processed/08x_resultados.rds
 #          submissions/AAAA-MM-DD_xgb.csv
 #
@@ -119,9 +118,16 @@ mejor_obj
 # 2. Complejidad de cada árbol ----------------------------------------------------
 # - max_depth: profundidad máxima; árboles más profundos captan interacciones de
 #   más variables, pero sobreajustan antes.
-# - min_child_weight: "peso" mínimo de una hoja (en error cuadrático, viajes
-#   mínimos por hoja); es el equivalente del tamaño mínimo de hoja del bosque.
-rejilla_arbol <- expand_grid(max_depth = c(3, 4, 6, 8), min_child_weight = c(1, 3, 10))
+# - min_child_weight: "peso" mínimo de una hoja; es el equivalente del tamaño
+#   mínimo de hoja del bosque. El peso es la suma de las segundas derivadas de la
+#   pérdida de los viajes de la hoja: con error cuadrático vale 1 por viaje (se
+#   cuentan viajes), pero con Tweedie o Gamma, que trabajan en escala
+#   logarítmica, vale del orden de la propia predicción (unos 100 por viaje con
+#   gastos de unos cientos de euros). En una primera ejecución, valores de 1 a 10
+#   no cambiaban nada con Tweedie: ningún viaje pesa tan poco. Por eso la rejilla
+#   se adapta a la escala de la pérdida: ~0, ~5 y ~20 viajes en los dos casos.
+pesos_hoja <- if (objetivo$objective == "reg:squarederror") c(1, 5, 20) else c(1, 500, 2000)
+rejilla_arbol <- expand_grid(max_depth = c(3, 4, 6, 8), min_child_weight = pesos_hoja)
 cv_arbol <- pmap(rejilla_arbol, \(max_depth, min_child_weight) {
   p <- modifyList(c(base, objetivo), list(max_depth = max_depth, min_child_weight = min_child_weight))
   cv_xgb(p, nombre = sprintf("profundidad %d, peso mínimo %2d", max_depth, min_child_weight))
@@ -170,13 +176,18 @@ if (cv_eta01$rmse < cv_eta02$rmse - 1) {
 }
 rondas_final <- cv_final$rondas
 params; rondas_final  # -> copiar en XGB_AJUSTADO (00_funciones.R)
+if (!isTRUE(all.equal(params[order(names(params))],
+                      XGB_AJUSTADO[sort(setdiff(names(XGB_AJUSTADO), "nrounds"))])) ||
+    XGB_AJUSTADO$nrounds != rondas_final) {
+  warning("La elección no coincide con XGB_AJUSTADO de 00_funciones.R: actualizarlo")
+}
 
 # 5. Comparación con el random forest y combinación -----------------------------------
 # Mismos folds, así que la comparación es emparejada (fold a fold). Además se
 # prueba la media de los dos modelos: si se equivocan en viajes distintos, la
 # media puede mejorar a los dos.
-oof_rf <- readRDS(here("data", "processed", "09_resultados.rds"))$oof
-p_rf   <- oof_rf$pred[match(ids, oof_rf$ID)]
+cv_rf <- evaluar_cv(d |> filter(set == "train"), rf_ajustado, "Random forest ajustado (05)")
+p_rf  <- cv_rf$oof$pred[match(ids, cv_rf$oof$ID)]
 stopifnot(!anyNA(p_rf))
 pesos <- seq(0, 1, 0.1)  # peso del XGBoost en la media
 combinacion <- tibble(peso_xgb = pesos,

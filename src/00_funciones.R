@@ -18,6 +18,9 @@
 #   - rf_ajustado()           el mismo random forest con los hiperparámetros
 #                             elegidos por CV (08_modelo_rf.R), para la fase de
 #                             features y modelos
+#   - matriz_xgb()            datos -> matriz numérica (one-hot) para XGBoost
+#   - xgb_ajustado()          XGBoost con los hiperparámetros elegidos por CV
+#                             (08_modelo_xgb.R): el modelo final
 #   - escribir_submission()   fichero CSV con el formato exacto de Kaggle
 # ==============================================================================
 
@@ -130,6 +133,23 @@ matriz_xgb <- function(datos) {
   )
   stopifnot(nrow(X) == nrow(datos))  # model.matrix no debe descartar filas con NA
   X
+}
+
+# XGBoost con los hiperparámetros elegidos por validación cruzada en
+# 08_modelo_xgb.R (pérdida Tweedie, árboles de profundidad 6, 1.000 rondas).
+# Es el modelo final del proyecto; se evalúa con evaluar_cv() como el bosque.
+XGB_AJUSTADO <- list(objective = "reg:tweedie", tweedie_variance_power = 1.2, eta = 0.02,
+                     max_depth = 6, min_child_weight = 500, subsample = 0.8,
+                     colsample_bytree = 0.9, tree_method = "hist", nrounds = 1000)
+xgb_ajustado <- function(entreno, nuevos) {
+  params <- XGB_AJUSTADO[names(XGB_AJUSTADO) != "nrounds"]
+  set.seed(SEMILLA)  # subsample y colsample usan el generador aleatorio de R
+  m <- xgboost::xgb.train(
+    params = c(params, nthread = HILOS),
+    data = xgboost::xgb.DMatrix(matriz_xgb(entreno), label = entreno$GASTOFI_TOTAL),
+    nrounds = XGB_AJUSTADO$nrounds, verbose = 0
+  )
+  predict(m, xgboost::xgb.DMatrix(matriz_xgb(nuevos)))
 }
 
 # Fichero para Kaggle ------------------------------------------------------------
