@@ -945,6 +945,40 @@ xg$monotonia$tabla |>
   kable(caption = "Etapa de monotonía en el ajuste del XGBoost Tweedie (08_modelo_xgb.R)", align = "lrrr")
 ```
 
+**Reajuste con la restricción puesta.** La complejidad de los árboles y la aleatorización se habían
+elegido sin la restricción, y la restricción cambia el modelo: al frenar por sí misma una forma de
+sobreajuste, podría admitir árboles más detallados. Por eso se repitieron las etapas 2 y 3 del
+ajuste con la restricción puesta:
+
+```{r caros-reajuste-setup, include = FALSE}
+xr <- xg$reajuste
+xr_pf <- function(patron) xg_cmp$por_fold[[which(str_detect(xg_cmp$modelo, patron))]]
+xr_antes <- xg$monotonia$tabla |> filter(restriccion == xg$monotonia$elegida)
+```
+
+```{r caros-reajuste, fig.cap = "Tweedie con la restricción de monotonía: RMSE de validación cruzada (€, sin corregir) según la profundidad y el peso mínimo de hoja. En negrita, la combinación elegida; compárese con el mapa equivalente sin la restricción.", fig.height = 3, out.width = "75%"}
+xg_mapa(xr$rejilla_arbol, min_child_weight, max_depth, "Peso mínimo de hoja", "Profundidad",
+        c(xr$params$min_child_weight, xr$params$max_depth))
+```
+
+```{r caros-reajuste-tabla}
+tibble(
+  ` ` = c("Profundidad", "Peso mínimo de hoja", "Variables por árbol", "Viajes por árbol", "Rondas",
+          "RMSE CV (€, sin corregir)", "RMSE por fold"),
+  `Antes del reajuste` = c(xg$params$max_depth, num(xg$params$min_child_weight, 0),
+                           pct(xg$params$colsample_bytree, 0), pct(xg$params$subsample, 0),
+                           num(xg$monotonia$rondas, 0), num(xr_antes$rmse_cv, 2),
+                           paste(num(xr_pf("Tweedie monótono$"), 0), collapse = " · ")),
+  `Reajustado` = c(xr$params$max_depth, num(xr$params$min_child_weight, 0),
+                   pct(xr$params$colsample_bytree, 0), pct(xr$params$subsample, 0),
+                   num(xr$rondas, 0), num(xr$rmse, 2),
+                   paste(num(xr_pf("reajustado"), 0), collapse = " · "))
+) |>
+  kable(caption = "XGBoost Tweedie con la restricción de monotonía, antes y después del reajuste", align = "lrr")
+```
+
+`r if (isTRUE(xr$hecho)) paste0("Con la restricción, la mejor combinación pasa a **hojas sin tamaño mínimo** (peso ", num(xr$params$min_child_weight, 0), " en lugar de ", num(xg$params$min_child_weight, 0), ") y al ", pct(xr$params$colsample_bytree, 0), " de las variables por árbol (antes el ", pct(xg$params$colsample_bytree, 0), "). Es lo que se esperaba: sin la restricción, las hojas pequeñas sobreajustaban (en el mapa sin restricción, el peso 1 era peor que el 500 con profundidad 6); con ella, el modelo puede afinar más sin aprender saltos falsos. El RMSE baja de ", num(xr$rmse_antes, 2), " a ", num(xr$rmse, 2), " € (", num(xr$rmse_antes - xr$rmse, 1), " € menos), por encima del margen de 1 €, y mejora en ", local({n <- sum(xr_pf("reajustado") < xr_pf("Tweedie monótono$")); if (n == 5) "los cinco" else paste(n, "de los cinco")}), " *folds*, así que se adopta.") else "El reajuste no mejora más de 1 €, así que se mantiene la configuración anterior."`
+
 Lo que este apartado no consigue también es un resultado: el error que queda en los viajes caros
 es, en su mayor parte, imposible de reducir con las variables disponibles. Un viaje de 4.000 € y
 otro de 1.000 € pueden tener exactamente las mismas características en la encuesta.
@@ -1021,7 +1055,7 @@ tibble(
 El sesgo desaparece y el error baja `r num(xg_cal$rmse_sin - xg_cal$rmse_con, 1)` €. Es poco, porque
 el sesgo era pequeño (un `r pct(xg_cal$sesgo_sin / mean(xg_oof$real), 1)` del gasto medio), pero es
 una mejora sin coste: un solo número, estable entre *folds* y estimado con 6.000 viajes. El XGBoost
-resultante, Tweedie con la restricción de monotonía en las noches y corregido con un factor de
+resultante, Tweedie con la restricción de monotonía en las noches, reajustado y corregido con un factor de
 `r num(xg_cal$factor, 4)` (`xgb_ajustado()` en `00_funciones.R`), es el que se valora a
 continuación y el que se compara con los demás modelos.
 
@@ -1035,8 +1069,8 @@ vx_d  <- v_deciles(vx)
 vx_dest <- function(m, destino, campo = "rmse") m$por_destino[[campo]][m$por_destino$destino == destino]
 ```
 
-Se valora la versión final del XGBoost: Tweedie con la restricción de monotonía en las noches y
-corregida, la mejor en validación cruzada.
+Se valora la versión final del XGBoost: Tweedie con la restricción de monotonía en las noches,
+reajustada y corregida, la mejor en validación cruzada.
 
 ```{r val-x-ficha}
 v_ficha(vx)
@@ -1078,7 +1112,7 @@ v_calibracion(vx)
   más caros sigue concentrando el `r pct(vx_t$parte_error[5], 0)` del error cuadrático, con una
   infrapredicción media de `r num(vx_t$error_medio[5], 0)` €: el límite que comparten todos los
   modelos. El peor caso es un viaje de `r num(vx$peores$real[1], 0)` € (`r vx$peores$NPERNOC[1]`
-  noches en España, `r tolower(as.character(vx$peores$ALOJAPRIN[1]))`) que el XGBoost predice en
+  noches, destino `r if (vx$peores$PAISDEST[1] == "España") "España" else as.character(vx$peores$PAISDEST[1])`, alojamiento `r tolower(as.character(vx$peores$ALOJAPRIN[1]))`) que el XGBoost predice en
   `r num(vx$peores$pred[1], 0)` € (el bosque, en `r num(vr$oof$pred[vr$oof$ID == vx$oof$ID[which.max(abs(vx$oof$real - vx$oof$pred))]], 0)` €):
   con las variables disponibles no hay nada que lo distinga de viajes que gastaron mucho menos.
 - **Calibración.** Bien calibrado en todo el rango (entre el `r pct(min(vx_d$cociente), 0)` y el

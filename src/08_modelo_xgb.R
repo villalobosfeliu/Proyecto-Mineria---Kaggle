@@ -125,9 +125,9 @@ mejor_obj
 # en escala logarítmica) y da menos peso a los viajes caros que el RMSE; el
 # error cuadrático optimiza exactamente la métrica y no tiene ese sesgo. Para
 # decidir con conocimiento se ajustan los dos con el mismo procedimiento.
-ajustar <- function(nombre_obj) {
+ajustar <- function(nombre_obj, extra = list(), con_eta = TRUE) {
   objetivo <- objetivos[[nombre_obj]]
-  cat("\n===== Ajuste con", nombre_obj, "=====\n")
+  cat("\n===== Ajuste con", nombre_obj, if (length(extra)) "(con restricción de monotonía)", "=====\n")
 
   # 2. Complejidad de cada árbol --------------------------------------------------
   # - max_depth: profundidad máxima; árboles más profundos captan interacciones
@@ -143,7 +143,7 @@ ajustar <- function(nombre_obj) {
   pesos_hoja <- if (objetivo$objective == "reg:squarederror") c(1, 5, 20) else c(1, 500, 2000)
   rejilla_arbol <- expand_grid(max_depth = c(3, 4, 6, 8), min_child_weight = pesos_hoja)
   cv_arbol <- pmap(rejilla_arbol, \(max_depth, min_child_weight) {
-    p <- modifyList(c(base, objetivo), list(max_depth = max_depth, min_child_weight = min_child_weight))
+    p <- modifyList(c(base, objetivo, extra), list(max_depth = max_depth, min_child_weight = min_child_weight))
     cv_xgb(p, nombre = sprintf("profundidad %d, peso mínimo %2d", max_depth, min_child_weight))
   })
   rejilla_arbol <- rejilla_arbol |>
@@ -158,7 +158,7 @@ ajustar <- function(nombre_obj) {
   # Introducen diversidad entre árboles y reducen el sobreajuste.
   rejilla_azar <- expand_grid(colsample_bytree = c(0.3, 0.6, 0.9), subsample = c(0.6, 0.8, 1))
   cv_azar <- pmap(rejilla_azar, \(colsample_bytree, subsample) {
-    p <- modifyList(c(base, objetivo),
+    p <- modifyList(c(base, objetivo, extra),
                     list(max_depth = arbol$max_depth, min_child_weight = arbol$min_child_weight,
                          colsample_bytree = colsample_bytree, subsample = subsample))
     cv_xgb(p, nombre = sprintf("columnas %.1f, filas %.1f", colsample_bytree, subsample))
@@ -169,24 +169,28 @@ ajustar <- function(nombre_obj) {
   print(rejilla_azar |> arrange(rmse_cv))
   azar <- rejilla_azar |> slice_min(rmse_cv, n = 1, with_ties = FALSE)
 
-  params <- modifyList(c(base, objetivo),
+  params <- modifyList(c(base, objetivo, extra),
                        list(max_depth = arbol$max_depth, min_child_weight = arbol$min_child_weight,
                             colsample_bytree = azar$colsample_bytree, subsample = azar$subsample))
 
   # 4. Tasa de aprendizaje -------------------------------------------------------------
   # Con eta más bajo cada árbol corrige menos y hacen falta más rondas; suele
   # mejorar algo a cambio de tiempo. Se acepta solo si la mejora supera 1 €.
+  # (En el reajuste con la restricción no se repite: con ninguna de las dos
+  # pérdidas mejoró y duplica el tiempo.)
   cv_eta02 <- cv_azar[[which(rejilla_azar$colsample_bytree == azar$colsample_bytree &
                                rejilla_azar$subsample == azar$subsample)]]
-  cv_eta01 <- cv_xgb(modifyList(params, list(eta = 0.01)), max_rondas = 2 * MAX_RONDAS,
-                     nombre = "eta 0,01")
-  tabla_eta <- bind_rows(fila(cv_eta02, eta = 0.02), fila(cv_eta01, eta = 0.01))
-  print(tabla_eta)
-  if (cv_eta01$rmse < cv_eta02$rmse - 1) {
-    params$eta <- 0.01
-    cv_final <- cv_eta01
-  } else {
-    cv_final <- cv_eta02
+  tabla_eta <- fila(cv_eta02, eta = 0.02)
+  cv_final <- cv_eta02
+  if (con_eta) {
+    cv_eta01 <- cv_xgb(modifyList(params, list(eta = 0.01)), max_rondas = 2 * MAX_RONDAS,
+                       nombre = "eta 0,01")
+    tabla_eta <- bind_rows(tabla_eta, fila(cv_eta01, eta = 0.01))
+    print(tabla_eta)
+    if (cv_eta01$rmse < cv_eta02$rmse - 1) {
+      params$eta <- 0.01
+      cv_final <- cv_eta01
+    }
   }
   list(objetivo = nombre_obj, rejilla_arbol = rejilla_arbol, rejilla_azar = rejilla_azar,
        eta = tabla_eta, params = params, rondas = cv_final$rondas, cv_final = cv_final)
@@ -225,6 +229,26 @@ params_final <- c(ajustes$tweedie$params,
 rondas_final <- cv_tw_final$rondas
 mejor_mono; rondas_final
 
+# 4a'. Reajuste de la complejidad y la aleatorización con la restricción puesta --------
+# Los hiperparámetros se eligieron sin la restricción, y la restricción cambia el
+# modelo: al frenar por sí misma parte del sobreajuste, podría admitir árboles más
+# profundos u hojas más pequeñas. Se repiten las etapas 2 y 3 con la restricción
+# y se adopta el resultado si mejora la validación cruzada en más de 1 €.
+reajuste <- NULL
+reajustado <- FALSE
+if (length(monotonas)) {
+  reajuste <- ajustar(mejor_obj, extra = list(monotone_constraints = restriccion(monotonas)),
+                      con_eta = FALSE)
+  cat(sprintf("Reajuste con la restricción: %.2f (antes %.2f)\n", reajuste$cv_final$rmse, cv_tw_final$rmse))
+  if (reajuste$cv_final$rmse < cv_tw_final$rmse - 1) {
+    reajustado   <- TRUE
+    params_final <- reajuste$params
+    rondas_final <- reajuste$rondas
+    cv_tw_final  <- reajuste$cv_final
+  }
+}
+reajustado; params_final[c("max_depth", "min_child_weight", "colsample_bytree", "subsample")]; rondas_final
+
 # 4b. Corrección del sesgo de la Tweedie ---------------------------------------------
 # La Tweedie predice de media algo por debajo del gasto real: trabaja en escala
 # logarítmica y el ajuste encoge las correcciones de los árboles hacia el centro.
@@ -233,7 +257,8 @@ mejor_mono; rondas_final
 # cruzada: para evaluarlo sin trampa, el factor de cada fold se calcula solo con
 # las predicciones fuera de fold de los otros cuatro.
 oof_tw     <- ajustes$tweedie$cv_final$oof    # Tweedie sin restricción ni corrección
-oof_mono   <- cv_tw_final$oof                 # con la restricción elegida, sin corregir
+oof_mono_solo <- cv_mono[[mejor_mono]]$oof    # solo la restricción, parámetros de antes
+oof_mono   <- cv_tw_final$oof                 # modelo final antes de corregir (reajustado o no)
 factor_k   <- sapply(1:5, \(k) mean(y[fold != k]) / mean(oof_mono[fold != k]))
 oof_final  <- oof_mono * factor_k[fold]
 factor_cal <- mean(y) / mean(oof_mono)        # el que se aplica al modelo final
@@ -271,12 +296,14 @@ combinacion
 por_fold <- function(p) sapply(1:5, \(k) rmse(y[fold == k], p[fold == k]))
 media <- function(a) (p_rf + a$cv_final$oof) / 2
 comparacion <- tibble(
-  modelo   = c("Random forest ajustado", "XGBoost Tweedie ajustado",
-               "XGBoost Tweedie monótono", "XGBoost Tweedie monótono corregido",
+  modelo   = c("Random forest ajustado", "XGBoost Tweedie ajustado", "XGBoost Tweedie monótono",
+               if (reajustado) "XGBoost Tweedie monótono reajustado",
+               "XGBoost Tweedie monótono corregido",
                "XGBoost error cuadrático ajustado",
                "Media RF + XGBoost Tweedie (50/50)", "Media RF + XGBoost error cuadrático (50/50)"),
-  oof      = list(p_rf, oof_tw, oof_mono, oof_final, ajustes$cuadratico$cv_final$oof,
-                  media(ajustes$tweedie), media(ajustes$cuadratico))
+  oof      = c(list(p_rf, oof_tw, oof_mono_solo), if (reajustado) list(oof_mono),
+               list(oof_final, ajustes$cuadratico$cv_final$oof,
+                    media(ajustes$tweedie), media(ajustes$cuadratico)))
 ) |>
   mutate(rmse_cv  = map_dbl(oof, \(p) rmse(y, p)),
          sesgo    = map_dbl(oof, \(p) mean(y - p)),   # error medio (real - predicción)
@@ -321,7 +348,13 @@ saveRDS(
        curva_final = ajustes$tweedie$cv_final$curva,
        cv_final = ajustes$tweedie$cv_final[c("rmse", "rmse_sd", "por_fold")],
        monotonia = list(tabla = tabla_mono, elegida = mejor_mono, variables = monotonas,
-                        rondas = rondas_final, curva = cv_tw_final$curva),
+                        rondas = cv_mono[[mejor_mono]]$rondas, curva = cv_mono[[mejor_mono]]$curva),
+       reajuste = if (!is.null(reajuste)) list(hecho = reajustado, rejilla_arbol = reajuste$rejilla_arbol,
+                                               rejilla_azar = reajuste$rejilla_azar,
+                                               rmse = reajuste$cv_final$rmse, rondas = reajuste$rondas,
+                                               rmse_antes = cv_mono[[mejor_mono]]$rmse,
+                                               params = reajuste$params[names(reajuste$params) != "monotone_constraints"]),
+       params_final = params_final[names(params_final) != "monotone_constraints"], rondas_final = rondas_final,
        oof = tibble(ID = ids, real = y, fold = fold, pred = oof_tw, pred_monotono = oof_mono,
                     pred_calibrado = oof_final, pred_cuadratico = ajustes$cuadratico$cv_final$oof,
                     pred_rf = p_rf),
