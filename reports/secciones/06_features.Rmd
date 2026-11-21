@@ -139,7 +139,7 @@ emb_t <- emb$embedded
 emb_mejor_sub <- emb_t |> filter(variables < max(variables)) |> slice_min(rmse_cv, n = 1)
 
 # Importancia del random forest ajustado con las variables nuevas, de 09_valoracion.R
-emb_imp <- readRDS(here("data", "processed", "09_resultados.rds"))$importancia
+emb_imp <- readRDS(here("data", "processed", "09_resultados.rds"))$modelos$rf$importancia
 emb_n80 <- which(emb_imp$acumulada >= 0.8)[1]
 emb_n90 <- which(emb_imp$acumulada >= 0.9)[1]
 emb_pos <- function(v) emb_imp$puesto[emb_imp$variable == v]
