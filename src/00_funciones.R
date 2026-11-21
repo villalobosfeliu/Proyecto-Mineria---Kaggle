@@ -144,7 +144,8 @@ matriz_xgb <- function(datos) {
 #   gasto medio / predicción media, estimado con las predicciones fuera de fold;
 #   sin ella predice 7,7 € por debajo): 156,8 en CV.
 # - XGB_CUADRATICO: optimiza la métrica tal cual y no tiene sesgo (166,9 en CV).
-#   En Kaggle ninguna se distingue del random forest (ruido de unos 9 €).
+#   En la pública de Kaggle, la Tweedie final saca 190,8 € (la mejor del equipo) y el
+#   random forest 199,7 €; con ~755 viajes, diferencias así caben en el ruido.
 XGB_TWEEDIE <- list(objective = "reg:tweedie", tweedie_variance_power = 1.2, eta = 0.02,
                     max_depth = 6, min_child_weight = 1, subsample = 0.8,
                     colsample_bytree = 0.6, tree_method = "hist", nrounds = 1200,
