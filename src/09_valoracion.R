@@ -107,13 +107,13 @@ val_rf <- valorar("Random forest ajustado",
                   evaluar_cv(tr05, rf_ajustado, "Random forest ajustado (05)"), tr05, r$pred_in,
                   sqrt(r$m$prediction.error), importancia_rf(r$m))
 
-# 3. XGBoost Tweedie con la corrección del sesgo, datos de 05 -------------------------
+# 3. XGBoost final: Tweedie con monotonía en las noches y corrección del sesgo, datos de 05
 # La importancia por ganancia es la del modelo entrenado en 08_modelo_xgb.R (la
 # corrección multiplica todas las predicciones por un número y no la cambia).
 imp_xgb <- readRDS(here("data", "processed", "08x_resultados.rds"))$importancia |>
   rename(importancia = ganancia)
-val_xgb <- valorar("XGBoost Tweedie corregido",
-                   evaluar_cv(tr05, xgb_ajustado, "XGBoost Tweedie corregido (05)"), tr05,
+val_xgb <- valorar("XGBoost Tweedie monótono y corregido",
+                   evaluar_cv(tr05, xgb_ajustado, "XGBoost Tweedie monótono y corregido (05)"), tr05,
                    xgb_ajustado(tr05, tr05), NA_real_, imp_xgb)
 
 modelos <- list(baseline = val_baseline, rf = val_rf, xgb = val_xgb)

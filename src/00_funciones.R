@@ -136,16 +136,17 @@ matriz_xgb <- function(datos) {
 }
 
 # Las dos versiones de XGBoost ajustadas por validación cruzada en 08_modelo_xgb.R:
-# - XGB_TWEEDIE: la mejor en validación cruzada (163,5). Es el MODELO FINAL del
-#   proyecto (xgb_ajustado). Sin corregir predice de media 8,6 € por debajo del
-#   gasto real; "calibracion" es el factor que corrige ese sesgo (gasto medio /
-#   predicción media, estimado con las predicciones fuera de fold): 162,6 en CV.
+# - XGB_TWEEDIE: la mejor en validación cruzada (xgb_ajustado). Pérdida Tweedie,
+#   con restricción de monotonía en las noches ("monotonas": a igualdad del resto,
+#   más noches no pueden dar menos gasto; 163,5 -> 159,9 en CV) y corrección del
+#   sesgo ("calibracion": gasto medio / predicción media, estimado con las
+#   predicciones fuera de fold; sin ella predice 7,7 € por debajo): 159,4 en CV.
 # - XGB_CUADRATICO: optimiza la métrica tal cual y no tiene sesgo (166,9 en CV).
 #   En Kaggle ninguna se distingue del random forest (ruido de unos 9 €).
 XGB_TWEEDIE <- list(objective = "reg:tweedie", tweedie_variance_power = 1.2, eta = 0.02,
                     max_depth = 6, min_child_weight = 500, subsample = 0.8,
-                    colsample_bytree = 0.9, tree_method = "hist", nrounds = 1000,
-                    calibracion = 1.0171)
+                    colsample_bytree = 0.9, tree_method = "hist", nrounds = 1300,
+                    monotonas = c("NPERNOC", "LOG_NPERNOC"), calibracion = 1.0154)
 XGB_CUADRATICO <- list(objective = "reg:squarederror", eta = 0.02,
                        max_depth = 4, min_child_weight = 1, subsample = 0.8,
                        colsample_bytree = 0.6, tree_method = "hist", nrounds = 3800)
@@ -153,11 +154,16 @@ XGB_CUADRATICO <- list(objective = "reg:squarederror", eta = 0.02,
 # Devuelve una función(entreno, nuevos) para evaluar_cv() con la configuración dada
 xgb_modelo <- function(config) {
   function(entreno, nuevos) {
-    params <- config[!names(config) %in% c("nrounds", "calibracion")]
+    params <- config[!names(config) %in% c("nrounds", "calibracion", "monotonas")]
+    X <- matriz_xgb(entreno)
+    # Restricción de monotonía: la predicción no puede bajar al aumentar estas variables
+    if (length(config$monotonas)) {
+      params$monotone_constraints <- as.integer(colnames(X) %in% config$monotonas)
+    }
     set.seed(SEMILLA)  # subsample y colsample usan el generador aleatorio de R
     m <- xgboost::xgb.train(
       params = c(params, nthread = HILOS),
-      data = xgboost::xgb.DMatrix(matriz_xgb(entreno), label = entreno$GASTOFI_TOTAL),
+      data = xgboost::xgb.DMatrix(X, label = entreno$GASTOFI_TOTAL),
       nrounds = config$nrounds, verbose = 0
     )
     pred <- pmax(predict(m, xgboost::xgb.DMatrix(matriz_xgb(nuevos))), 0)  # nunca gasto negativo
