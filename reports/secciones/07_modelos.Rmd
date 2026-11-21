@@ -118,6 +118,34 @@ v_tramos <- function(m) {
     kable(caption = paste0(m$nombre, ": error de validación cruzada según el gasto real del viaje"),
           align = "lrrrrrr")
 }
+v_tramos_fig <- function(m) {
+  t <- m$por_tramo |>
+    mutate(tramo = factor(tramo, levels = levels(tramo)), parte_viajes = viajes / sum(viajes))
+  etiquetas_x <- scale_x_discrete(labels = \(x) str_wrap(x, 9))
+  p1 <- t |>
+    select(tramo, `Parte de los viajes` = parte_viajes, `Parte del error cuadrático` = parte_error) |>
+    pivot_longer(-tramo, names_to = "medida", values_to = "parte") |>
+    mutate(medida = fct_inorder(medida)) |>
+    ggplot(aes(tramo, parte, fill = medida)) +
+    geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+    geom_text(aes(label = pct(parte, 0)), position = position_dodge(width = 0.8), vjust = -0.3, size = 2.7) +
+    scale_y_continuous(labels = \(x) pct(x, 0), expand = expansion(mult = c(0, 0.12))) +
+    scale_fill_manual(values = c("grey70", "firebrick")) + etiquetas_x +
+    labs(x = "Tramo de gasto real", y = NULL, fill = NULL) +
+    theme_minimal() + theme(legend.position = "top")
+  p2 <- t |>
+    mutate(sentido = if_else(error_medio > 0, "Se queda corto", "Se pasa")) |>
+    ggplot(aes(tramo, error_medio, fill = sentido)) +
+    geom_col(width = 0.6) +
+    geom_hline(yintercept = 0, colour = "grey40") +
+    geom_text(aes(label = paste(num(error_medio, 0), "€"),
+                  vjust = if_else(error_medio > 0, -0.3, 1.3)), size = 2.7) +
+    scale_y_continuous(expand = expansion(mult = 0.15)) +
+    scale_fill_manual(values = c("Se queda corto" = "steelblue", "Se pasa" = "darkorange")) + etiquetas_x +
+    labs(x = "Tramo de gasto real", y = "Error medio, real − predicción (€)", fill = NULL) +
+    theme_minimal() + theme(legend.position = "top")
+  gridExtra::grid.arrange(p1, p2, ncol = 2, widths = c(1.15, 1))
+}
 v_deciles <- function(m) {
   tibble(real = m$oof$real, pred = m$oof$pred) |>
     mutate(decil = ntile(pred, 10)) |>
@@ -192,8 +220,9 @@ Con ellas se leen tres medidas:
 
 **3. Dónde se equivoca.** Dos vistas complementarias:
 
-- **Por tramos de gasto real**, qué parte del error cuadrático total aporta cada tramo. Al agrupar
-  por el gasto real, los viajes más caros siempre salen infrapredichos, incluso con un buen modelo:
+- **Por tramos de gasto real**, qué parte del error cuadrático total aporta cada tramo, en una
+  tabla y en un gráfico que compara la parte de los viajes con la parte del error. Al agrupar por
+  el gasto real, los viajes más caros siempre salen infrapredichos, incluso con un buen modelo:
   entre los viajes que parecen de 1.500 €, unos acaban costando 4.000 € y otros 800 €, y el modelo
   no puede saber cuál es cuál. Es la **regresión a la media**, y no se corrige inflando
   predicciones.
@@ -202,6 +231,11 @@ Con ellas se leen tres medidas:
   un modelo bien calibrado, cuando predice 1.000 € el gasto real medio es 1.000 €. Esta vista sí
   detecta un **sesgo corregible**: si en un grupo el modelo se queda sistemáticamente corto, se
   puede recalibrar.
+
+Las dos vistas no se contradicen, aunque a veces lo parezca: la curva de calibración muestra el
+**error medio** de cada grupo y **en porcentaje**, de modo que los errores en un sentido y en otro
+se compensan y una desviación grande en viajes baratos parece importante; el RMSE, en cambio,
+cuenta **euros al cuadrado, viaje a viaje**. En la valoración del baseline se ve con un ejemplo.
 
 **4. Qué variables usa.** En los bosques, la importancia por reducción de impureza; en el XGBoost,
 la ganancia (la reducción del error que aportan los cortes de cada variable). Las dos describen un
@@ -248,6 +282,17 @@ mod_b |>
 vb    <- val_m$baseline
 vb_t  <- vb$por_tramo
 vb_d  <- v_deciles(vb)
+# Para explicar por qué la calibración y la tabla por tramos no se contradicen
+vb_cmp <- tibble(real = vb$oof$real, pred = vb$oof$pred) |>
+  mutate(decil = ntile(pred, 10), e = real - pred, caro = real > val$p95)
+vb_dec <- vb_cmp |>
+  group_by(decil) |>
+  summarise(pred = mean(pred), real = mean(real), sesgo = mean(e), rmse = sqrt(mean(e^2)),
+            ec = sum(e^2), n = n()) |>
+  mutate(parte = ec / sum(ec), parte_sesgo = sesgo^2 / rmse^2)
+vb_d1  <- vb_dec |> slice(1)
+vb_d10 <- vb_dec |> slice(10)
+vb_caros_d10 <- sum(vb_cmp$caro & vb_cmp$decil == 10)
 ```
 
 ```{r val-b-ficha}
@@ -271,6 +316,10 @@ v_errores(vb)
 v_tramos(vb)
 ```
 
+```{r val-b-tramos-fig, fig.cap = "Baseline, por tramos de gasto real. Izquierda: qué parte de los viajes es cada tramo y qué parte del error cuadrático total aporta. Derecha: error medio; positivo, el modelo se queda corto.", fig.width = 9, fig.height = 3.4, out.width = "100%"}
+v_tramos_fig(vb)
+```
+
 ```{r val-b-calibracion, fig.cap = "Baseline: curva de calibración. Por encima del 100 % el modelo se queda corto; por debajo, se pasa.", fig.height = 3, out.width = "80%"}
 v_calibracion(vb)
 ```
@@ -285,6 +334,29 @@ v_calibracion(vb)
   **comprime las predicciones hacia la media**. Es la huella de `mtry` = 9: con tan pocas variables
   candidatas, muchos cortes se hacen con variables poco útiles, las hojas mezclan viajes baratos y
   caros, y su media queda a medio camino. El ajuste del apartado siguiente corrige justo esto.
+- **Por qué las dos vistas no se contradicen.** La curva de calibración se desvía más en los
+  viajes baratos (un `r pct(1 - vb_d1$real / vb_d1$pred, 0)` en el décimo más barato, frente a un
+  `r pct(vb_d10$real / vb_d10$pred - 1, 0)` en el más caro), y sin embargo la tabla dice que el
+  error se concentra en los caros. Hay tres motivos:
+    - **Porcentaje frente a euros.** En el décimo más barato, la desviación son
+      `r num(abs(vb_d1$sesgo), 0)` € (predice `r num(vb_d1$pred, 0)` € para viajes que gastan
+      `r num(vb_d1$real, 0)` €); en el más caro, `r num(vb_d10$sesgo, 0)` €. Al cuadrado, unas
+      `r num((vb_d10$sesgo / vb_d1$sesgo)^2, 0)` veces más: el décimo más caro aporta el
+      `r pct(vb_d10$parte, 0)` del error cuadrático total y el más barato, el
+      `r pct(vb_d1$parte, 1)`.
+    - **Media frente a dispersión.** En el décimo más caro, el error medio es de
+      `r num(vb_d10$sesgo, 0)` € pero el RMSE es de `r num(vb_d10$rmse, 0)` €: el sesgo, que es lo
+      que ve la calibración, explica solo el `r pct(vb_d10$parte_sesgo, 0)` de su error cuadrático.
+      El resto son errores grandes en los dos sentidos, que en la media se compensan.
+    - **Agrupar por el gasto real o por la predicción.** De los
+      `r num(sum(vb_cmp$caro), 0)` viajes más caros de la tabla, `r num(vb_caros_d10, 0)` están en
+      el décimo de predicciones más altas, mezclados con otros
+      `r num(vb_d10$n - vb_caros_d10, 0)` que el modelo también predijo caros y gastaron menos. Al
+      promediar, los `r num(vb_t$error_medio[5], 0)` € de infrapredicción de unos se compensan con
+      la sobrepredicción de los otros y quedan en `r num(vb_d10$sesgo, 0)`.
+
+  La calibración sirve, por tanto, para detectar un sesgo corregible; la mayor parte del RMSE es
+  dispersión en los viajes caros, que ninguna recalibración corrige.
 
 ```{r val-b-importancia, fig.cap = "Baseline: las 15 variables más importantes (reducción de impureza, en proporción al total).", fig.height = 3.6, out.width = "75%"}
 v_importancia(vb, "reducción de impureza")
@@ -484,6 +556,10 @@ v_errores(vr)
 
 ```{r val-rf-tramos}
 v_tramos(vr)
+```
+
+```{r val-rf-tramos-fig, fig.cap = "Random forest ajustado, por tramos de gasto real: parte de los viajes y del error cuadrático (izquierda) y error medio (derecha).", fig.width = 9, fig.height = 3.4, out.width = "100%"}
+v_tramos_fig(vr)
 ```
 
 ```{r val-rf-calibracion, fig.cap = "Random forest ajustado: curva de calibración.", fig.height = 3, out.width = "80%"}
@@ -809,6 +885,10 @@ v_errores(vx)
 
 ```{r val-x-tramos}
 v_tramos(vx)
+```
+
+```{r val-x-tramos-fig, fig.cap = "XGBoost Tweedie corregido, por tramos de gasto real: parte de los viajes y del error cuadrático (izquierda) y error medio (derecha).", fig.width = 9, fig.height = 3.4, out.width = "100%"}
+v_tramos_fig(vx)
 ```
 
 ```{r val-x-calibracion, fig.cap = "XGBoost Tweedie corregido: curva de calibración.", fig.height = 3, out.width = "80%"}
