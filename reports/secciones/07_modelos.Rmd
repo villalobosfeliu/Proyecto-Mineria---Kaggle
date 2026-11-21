@@ -778,6 +778,177 @@ tramos, el 95 % de los viajes, y el error cuadrático es algo mejor en el 5 % m�
 trabajar en escala logarítmica, capta mejor las relaciones multiplicativas de los viajes normales,
 y el error cuadrático, que mira los errores en euros, se esfuerza más en los caros.
 
+### Los viajes caros: diagnóstico e intentos
+
+```{r caros-setup, include = FALSE}
+vc     <- readRDS(here("data", "processed", "08c_resultados.rds"))
+vc_p   <- vc$perfil
+vc_c   <- vc_p |> filter(caro)
+vc_n   <- vc_p |> filter(!caro)
+vc_ex  <- vc$explicacion
+vc_int <- vc$intentos
+vc_i   <- function(patron, campo = "rmse_cv") vc_int[[campo]][str_detect(vc_int$intento, patron)][1]
+vc_ref <- vc_int |> filter(str_starts(intento, "Referencia"))
+vc_rob <- vc$robustez
+vc_cat <- vc$categorias |> filter(viajes < 30) |> slice_max(abs(gasto_medio - prediccion_media), n = 4)
+```
+
+En todos los modelos, el 5 % de viajes más caros concentra en torno al 60 % del error cuadrático:
+es donde más se puede ganar. Antes de añadir variables a ciegas conviene saber qué tienen en común
+esos viajes y si el modelo está desaprovechando información (`src/08c_viajes_caros.R`).
+
+**Cómo son los viajes caros.** Comparados con el resto, combinan escala y tarifa:
+
+```{r caros-perfil}
+vc_p |>
+  transmute(` ` = if_else(caro, "5 % más caros", "Resto"), Viajes = num(viajes, 0),
+            `Gasto mediano (€)` = num(gasto, 0), Noches = num(noches, 0), Personas = num(personas, 0),
+            `Persona-noches` = num(persona_noches, 0), `Gasto por persona y noche (€)` = num(tarifa, 0),
+            Extranjero = pct(extranjero, 0), Hotel = pct(hotel, 0), Paquete = pct(paquete, 0)) |>
+  kable(caption = "Perfil de los viajes caros frente al resto (medianas y porcentajes)", align = "lrrrrrrrrr")
+```
+
+Duran más (`r num(vc_c$noches, 0)` noches de mediana frente a `r num(vc_n$noches, 0)`), suman más
+persona-noches y además pagan más por persona y noche (`r num(vc_c$tarifa, 0)` € frente a
+`r num(vc_n$tarifa, 0)`): son sobre todo viajes al extranjero, en hotel y a menudo con paquete.
+
+**¿Qué información no está usando el modelo?** Si alguna variable explicara los residuos fuera de
+*fold* (lo que el modelo no acierta), sería información desaprovechada. Para cada variable se
+calculó qué parte de la varianza de los residuos explican sus categorías (η²) y se comparó con lo
+que daría el azar (η² con la variable permutada al azar). La que más explica es
+`r vc_ex$variable[1]`, con un `r pct(vc_ex$eta2[1], 1)` (el azar daría hasta un
+`r pct(vc_ex$eta2_azar[1], 1)`), y ninguna otra pasa del `r pct(vc_ex$eta2[2], 1)`. La señal que
+queda está en **categorías raras y caras**, que el modelo, con tan pocos ejemplos, no consigue
+aprender:
+
+```{r caros-categorias}
+vc_cat |>
+  transmute(Variable = paste0("`", variable, "`"), Categoría = str_trunc(categoria, 45), Viajes = viajes,
+            `Gasto medio (€)` = num(gasto_medio, 0), `Predicción media (€)` = num(prediccion_media, 0),
+            `Real / predicción` = pct(cociente, 0)) |>
+  kable(caption = "Categorías raras con más error sistemático (residuos fuera de fold de la Tweedie ajustada)",
+        align = "llrrrr")
+```
+
+La conclusión del diagnóstico es doble: hay algo que ganar en esas categorías, pero poco (son
+pocos viajes), y **la mayor parte del error de los viajes caros no la explica ninguna variable
+disponible**. Lo que se pudiera ganar tenía que venir de presentar mejor la información al
+modelo. Se probaron tres ideas, todas con la Tweedie ajustada, los mismos *folds* y la corrección
+del sesgo de siempre:
+
+1. **Offset de escala.** La predicción parte de las persona-noches (o de las noches) por la tarifa
+   media, y los árboles solo aprenden cuánto se desvía cada viaje de esa tarifa. Ataca la escala de
+   los viajes largos y numerosos, que los árboles representan mal.
+2. **Variables de tarifa (codificación por el objetivo).** Para cada categoría de transporte,
+   alojamiento, motivo, destino, tipo de viaje, estrellas y paquete, el gasto medio por persona y
+   noche, suavizado hacia la media general (una categoría con *n* viajes pesa n / (n + 20)), y un
+   "coste esperado" del viaje: la tarifa de su combinación destino × alojamiento × transporte por
+   sus persona-noches. Así un crucero raro queda en el eje de "caro" junto a los hoteles de lujo.
+   Como usan el gasto, se calculan dentro de cada *fold*, solo con los viajes de entrenamiento (y
+   para estos, fuera de *fold*), para no filtrar información.
+3. **Restricción de monotonía.** A igualdad de todo lo demás, un viaje con más noches (o con más
+   personas) no puede costar menos. XGBoost permite imponerlo: los cortes por esas variables solo
+   pueden hacer crecer la predicción.
+
+```{r caros-intentos, fig.cap = "RMSE de validación cruzada de cada intento, separado en el 5 % de viajes más caros (izquierda) y el resto (derecha). La línea discontinua es la referencia.", fig.width = 9, fig.height = 3.6, out.width = "100%"}
+vc_int |>
+  select(intento, `5 % más caros` = rmse_caros, `Resto de viajes` = rmse_resto) |>
+  pivot_longer(-intento, names_to = "grupo", values_to = "rmse") |>
+  mutate(intento = fct_rev(fct_inorder(intento)),
+         ref = if_else(grupo == "5 % más caros", vc_ref$rmse_caros, vc_ref$rmse_resto),
+         mejor = rmse < ref) |>
+  ggplot(aes(rmse, intento, fill = mejor)) +
+  geom_col(width = 0.7) +
+  geom_vline(aes(xintercept = ref), linetype = "dashed") +
+  geom_text(aes(label = num(rmse, 0)), hjust = -0.15, size = 2.8) +
+  facet_wrap(~ grupo, scales = "free_x") +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.15))) +
+  scale_fill_manual(values = c(`TRUE` = "steelblue", `FALSE` = "grey70"), guide = "none") +
+  labs(x = "RMSE (€)", y = NULL) +
+  theme_minimal()
+```
+
+```{r caros-tabla}
+vc_int |>
+  transmute(Intento = intento, `RMSE CV (€)` = num(rmse_cv, 2),
+            `Diferencia (€)` = if_else(str_starts(intento, "Referencia"), "—", num(rmse_cv - vc_ref$rmse_cv, 1)),
+            `RMSE 5 % caros (€)` = num(rmse_caros, 0), `RMSE resto (€)` = num(rmse_resto, 1),
+            `RMSE por fold` = map_chr(por_fold, \(p) paste(num(p, 0), collapse = " · "))) |>
+  kable(caption = "Intentos para mejorar los viajes caros (XGBoost Tweedie, con la corrección del sesgo)",
+        align = "lrrrrl")
+```
+
+- **Los offsets empeoran mucho** (`r num(vc_i("^Offset de persona") - vc_ref$rmse_cv, 0)` y
+  `r num(vc_i("^Offset de noches") - vc_ref$rmse_cv, 0)` € más). Obligan a que el gasto crezca en
+  proporción a las noches o a las persona-noches, y no es así: el gasto por noche baja en los viajes
+  largos (en el análisis exploratorio, duplicar las noches multiplica el gasto por 1,6, no por 2), y
+  compartir alojamiento y transporte abarata cada persona adicional. Los árboles tienen que deshacer
+  una escala equivocada y no lo consiguen del todo, sobre todo en los viajes largos y caros.
+- **Las variables de tarifa tampoco ayudan** (`r num(vc_i("^Variables de tarifa") - vc_ref$rmse_cv, 1)` € más).
+  El modelo ya ve las categorías; resumirlas en una tarifa media añade ruido (la codificación de
+  cada viaje de entrenamiento se calcula con los demás y varía de un *fold* a otro), y el suavizado
+  que evita sobreajustar las categorías raras es justo lo que impide aprovecharlas.
+- **La monotonía en las noches sí mejora**: `r num(vc_ref$rmse_cv - vc_i("^Monotonía en noches$"), 1)` €
+  menos, y casi toda la mejora está donde se buscaba, en los viajes caros
+  (`r num(vc_ref$rmse_caros - vc_i("^Monotonía en noches$", "rmse_caros"), 0)` € menos), mientras el
+  resto apenas cambia. Añadir las personas a la restricción mejora menos, probablemente porque el
+  número de personas no actúa de forma tan regular (no es lo mismo un niño que un adulto, ni
+  compartir habitación que no).
+
+Una mejora que se concentra en unos pocos viajes caros podría ser casualidad, así que se repitió
+la comparación con otras tres semillas aleatorias:
+
+```{r caros-robustez}
+vc_rob |>
+  transmute(Semilla = semilla, `Referencia (€)` = num(rmse_ref, 2), `Con monotonía (€)` = num(rmse_mono, 2),
+            `Mejora (€)` = num(mejora, 1), `Mejora en el 5 % caro (€)` = num(mejora_caros, 0),
+            `Cambio en el resto (€)` = num(cambio_resto, 1), `Folds en que mejora` = folds_mejora) |>
+  kable(caption = "Monotonía en las noches frente a la referencia con otras semillas", align = "rrrrrrr")
+```
+
+La mejora se repite con las tres semillas (entre `r num(min(vc_rob$mejora), 1)` y
+`r num(max(vc_rob$mejora), 1)` €, frente a una variación de la propia referencia entre semillas de
+`r num(diff(range(vc_rob$rmse_ref)), 1)` €), siempre sobre todo en los viajes caros y en 4 de los
+5 *folds*. Es una mejora real, y tiene sentido: con pocos viajes largos y caros, el modelo sin
+restricción puede aprender saltos hacia abajo al aumentar las noches que solo son ruido de esos
+pocos viajes; la restricción se lo impide.
+
+```{r caros-noches-setup, include = FALSE}
+vn <- readRDS(here("data", "processed", "08d_resultados.rds"))
+vn_b <- function(m, campo) vn$bajadas[[campo]][vn$bajadas$modelo == m]
+vn_ej <- vn$ice |> filter(ID == "VIAJE_000722")
+```
+
+Se ve al predecir el gasto de un mismo viaje cambiando solo el número de noches
+(`src/08d_efecto_noches.R`). Sin restricción, el `r pct(vn_b("Sin restricción", "viajes_con_bajada"), 1)`
+de los viajes de train tiene en algún punto una bajada (de hasta
+`r num(vn_b("Sin restricción", "bajada_max"), 0)` €); con ella, solo el
+`r pct(vn_b("Con monotonía en noches", "viajes_con_bajada"), 1)`, en el paso de un tramo de
+`TRAMO_NOCHES` al siguiente, que la restricción no cubre. Un ejemplo:
+
+```{r caros-noches, fig.cap = "Gasto previsto para un mismo viaje (14 noches reales en España, línea discontinua) cambiando solo el número de noches, con y sin la restricción de monotonía.", fig.height = 3, out.width = "75%"}
+ggplot(vn_ej, aes(noches, pred, colour = modelo)) +
+  geom_line(linewidth = 0.9) +
+  geom_vline(xintercept = unique(vn_ej$NPERNOC_real), linetype = "dashed", colour = "grey50") +
+  scale_y_continuous(labels = \(x) num(x, 0)) +
+  labs(x = "Noches", y = "Gasto previsto (€)", colour = NULL) +
+  theme_minimal() + theme(legend.position = "top")
+```
+
+Por eso se adopta en el modelo, como una etapa más del ajuste, con el criterio de siempre (mejora
+de más de 1 € en validación cruzada):
+
+```{r caros-mono}
+xg$monotonia$tabla |>
+  transmute(`Restricción` = restriccion, `RMSE CV (€, sin corregir)` = num(rmse_cv, 2), Rondas = num(rondas, 0),
+            `Desviación entre folds` = num(sd_folds, 1)) |>
+  kable(caption = "Etapa de monotonía en el ajuste del XGBoost Tweedie (08_modelo_xgb.R)", align = "lrrr")
+```
+
+Lo que este apartado no consigue también es un resultado: el error que queda en los viajes caros
+es, en su mayor parte, imposible de reducir con las variables disponibles. Un viaje de 4.000 € y
+otro de 1.000 € pueden tener exactamente las mismas características en la encuesta.
+
 ### El sesgo de la Tweedie y su corrección
 
 ```{r xgb-calibracion-setup, include = FALSE}
@@ -788,15 +959,16 @@ xg_dec <- function(p, nombre) {
     summarise(pred = mean(pred), real = mean(real)) |>
     mutate(modelo = nombre, cociente = real / pred)
 }
-xg_deciles <- bind_rows(xg_dec(xg_oof$pred, "Tweedie sin corregir"),
+xg_deciles <- bind_rows(xg_dec(xg_oof$pred_monotono, "Tweedie sin corregir"),
                         xg_dec(xg_oof$pred_calibrado, "Tweedie corregida"),
                         xg_dec(xg_oof$pred_cuadratico, "Error cuadrático"))
 xg_top_sin <- xg_deciles |> filter(modelo == "Tweedie sin corregir", decil == 10)
 xg_bar_ec  <- xg_deciles |> filter(modelo == "Error cuadrático", decil == 1)
 ```
 
-La tabla de configuraciones muestra una diferencia más: **la Tweedie predice de media
-`r num(xg_cal$sesgo_sin, 1)` € por debajo del gasto real**, y el error cuadrático no tiene sesgo.
+La tabla de configuraciones mostraba una diferencia más entre las dos pérdidas, que se mantiene con
+la restricción de monotonía: **la Tweedie predice de media `r num(xg_cal$sesgo_sin, 1)` € por
+debajo del gasto real**, y el error cuadrático no tiene sesgo.
 Trabajar en escala logarítmica tiene ese coste: el ajuste encoge las correcciones de los árboles
 hacia el centro, y en euros, encoger un factor multiplicativo resta más en un viaje caro que en uno
 barato. Para ver si el sesgo es general o se concentra en algún tipo de viaje se agrupan los viajes
@@ -825,7 +997,7 @@ de la predicción. Hay dos desviaciones, y cada una cuenta algo de su pérdida:
 - **El error cuadrático se queda corto en el décimo más barato**: predice de media
   `r num(xg_bar_ec$pred, 0)` € para viajes que gastan `r num(xg_bar_ec$real, 0)` €. Al sumar y restar
   euros puede bajar demasiado en los viajes más baratos, algo que la Tweedie, que multiplica, no
-  hace (su predicción mínima es de `r num(min(xg_oof$pred), 0)` €). En euros es poco y apenas pesa en
+  hace (su predicción mínima es de `r num(min(xg_oof$pred_monotono), 0)` €). En euros es poco y apenas pesa en
   el RMSE, que lo deciden los viajes caros.
 
 Un sesgo así se corrige sin tocar el modelo: basta multiplicar todas las predicciones por un único
@@ -836,7 +1008,8 @@ otros cuatro:
 
 ```{r xgb-correccion}
 tibble(
-  Modelo = c("XGBoost Tweedie sin corregir", "XGBoost Tweedie corregido", "XGBoost error cuadrático"),
+  Modelo = c("XGBoost Tweedie monótono, sin corregir", "XGBoost Tweedie monótono y corregido",
+             "XGBoost error cuadrático"),
   `RMSE CV (€)` = num(c(xg_cal$rmse_sin, xg_cal$rmse_con, xg_ec$cv_final$rmse), 2),
   `Error medio (€)` = num(c(xg_cal$sesgo_sin, xg_cal$sesgo_con, xg_m("cuadrático ajustado", "sesgo")), 1)
 ) |>
@@ -847,9 +1020,10 @@ tibble(
 
 El sesgo desaparece y el error baja `r num(xg_cal$rmse_sin - xg_cal$rmse_con, 1)` €. Es poco, porque
 el sesgo era pequeño (un `r pct(xg_cal$sesgo_sin / mean(xg_oof$real), 1)` del gasto medio), pero es
-una mejora sin coste: un solo número, estable entre *folds* y estimado con 6.000 viajes. La versión
-corregida, con un factor de `r num(xg_cal$factor, 4)` (`xgb_ajustado()` en `00_funciones.R`), es la que
-se valora a continuación y la que se compara con los demás modelos.
+una mejora sin coste: un solo número, estable entre *folds* y estimado con 6.000 viajes. El XGBoost
+resultante, Tweedie con la restricción de monotonía en las noches y corregido con un factor de
+`r num(xg_cal$factor, 4)` (`xgb_ajustado()` en `00_funciones.R`), es el que se valora a
+continuación y el que se compara con los demás modelos.
 
 
 ### Valoración del XGBoost
@@ -861,7 +1035,8 @@ vx_d  <- v_deciles(vx)
 vx_dest <- function(m, destino, campo = "rmse") m$por_destino[[campo]][m$por_destino$destino == destino]
 ```
 
-Se valora la versión Tweedie corregida, la mejor en validación cruzada.
+Se valora la versión final del XGBoost: Tweedie con la restricción de monotonía en las noches y
+corregida, la mejor en validación cruzada.
 
 ```{r val-x-ficha}
 v_ficha(vx)
@@ -887,11 +1062,11 @@ v_errores(vx)
 v_tramos(vx)
 ```
 
-```{r val-x-tramos-fig, fig.cap = "XGBoost Tweedie corregido, por tramos de gasto real: parte de los viajes y del error cuadrático (izquierda) y error medio (derecha).", fig.width = 9, fig.height = 3.4, out.width = "100%"}
+```{r val-x-tramos-fig, fig.cap = "XGBoost Tweedie monótono y corregido, por tramos de gasto real: parte de los viajes y del error cuadrático (izquierda) y error medio (derecha).", fig.width = 9, fig.height = 3.4, out.width = "100%"}
 v_tramos_fig(vx)
 ```
 
-```{r val-x-calibracion, fig.cap = "XGBoost Tweedie corregido: curva de calibración.", fig.height = 3, out.width = "80%"}
+```{r val-x-calibracion, fig.cap = "XGBoost Tweedie monótono y corregido: curva de calibración.", fig.height = 3, out.width = "80%"}
 v_calibracion(vx)
 ```
 
@@ -914,8 +1089,9 @@ v_importancia(vx, "ganancia")
 ```
 
 - **Variables.** Las mismas que en los bosques, pero repartidas de otra forma: la ganancia se
-  concentra aún más (`r v_n80(vx)` variables reúnen el 80 %) y casi la mitad recae en las noches
-  (`NPERNOC`). El destino extranjero entra sobre todo a través de `CCAADEST`, que tiene la
+  concentra aún más (`r v_n80(vx)` variables reúnen el 80 %) y la principal es, con diferencia, el
+  número de noches (`NPERNOC`, un `r pct(vx$importancia$parte[vx$importancia$variable == "NPERNOC"], 0)`
+  de la ganancia). El destino extranjero entra sobre todo a través de `CCAADEST`, que tiene la
   categoría "Extranjero", más que de `PAISDEST`: el XGBoost ve cada categoría como una columna 0/1
   y dos variables casi equivalentes se reparten el peso de forma distinta que en el bosque. Por eso
   estas medidas describen el modelo y no deciden nada.
@@ -928,7 +1104,7 @@ v_importancia(vx, "ganancia")
 cmp_pf <- function(patron) xg_cmp$por_fold[[which(str_detect(xg_cmp$modelo, patron))]]
 cmp <- tibble(
   modelo   = c("Baseline (random forest por defecto)", "Random forest ajustado",
-               "XGBoost error cuadrático", "XGBoost Tweedie", "XGBoost Tweedie corregido"),
+               "XGBoost error cuadrático", "XGBoost Tweedie", "XGBoost Tweedie monótono y corregido"),
   rmse     = c(v_r(val_m$baseline, "cv"), v_r(val_m$rf, "cv"), xg_m("cuadrático ajustado"),
                xg_m("Tweedie ajustado"), v_r(val_m$xgb, "cv")),
   sesgo    = c(val_m$baseline$contexto$sesgo, val_m$rf$contexto$sesgo, xg_m("cuadrático ajustado", "sesgo"),
@@ -971,9 +1147,9 @@ La progresión es clara y consistente. El modelo nulo marca el techo
 (`r num(val$rmse_nulo, 0)` €); el baseline lo reduce un
 `r pct(1 - v_r(val_m$baseline, "cv") / val$rmse_nulo, 0)`; el ajuste del *random forest* y las
 variables nuevas bajan otros `r num(v_r(val_m$baseline, "cv") - v_r(val_m$rf, "cv"), 0)` €; y el
-XGBoost, otros `r num(v_r(val_m$rf, "cv") - v_r(val_m$xgb, "cv"), 0)` €, con la Tweedie corregida
+XGBoost, otros `r num(v_r(val_m$rf, "cv") - v_r(val_m$xgb, "cv"), 0)` €, con la Tweedie monótona y corregida
 como mejor versión. El gráfico por *folds* muestra que no es un efecto de un *fold* concreto: aunque
-el RMSE de un mismo modelo varía unos 40 € entre *folds*, el orden de los modelos se repite en casi
+el RMSE de un mismo modelo varía entre 30 y 55 € de un *fold* a otro, el orden de los modelos se repite en casi
 todos, y los tres XGBoost mejoran al bosque ajustado en los cinco. Combinar el mejor XGBoost con el
 bosque mediante una media ponderada no compensa: el mejor peso (`r pct(cmp_mix$peso_xgb, 0)` de
 XGBoost) mejora `r num(xg_tw$cv_final$rmse - cmp_mix$rmse_cv, 1)` € al XGBoost sin corregir, por
@@ -1040,7 +1216,7 @@ Hay tres hechos en el gráfico:
 de 3.000 € pesa tanto como novecientos errores de 100 €. El gráfico siguiente ordena los viajes de
 train del peor predicho al mejor y acumula su parte del error cuadrático total:
 
-```{r xgb-concentracion, fig.cap = "Parte del error cuadrático total (eje vertical) que aportan los viajes peor predichos (eje horizontal), con las predicciones fuera de fold del XGBoost Tweedie corregido. La diagonal discontinua es lo que pasaría si todos los viajes aportaran lo mismo.", fig.height = 3.2, out.width = "70%"}
+```{r xgb-concentracion, fig.cap = "Parte del error cuadrático total (eje vertical) que aportan los viajes peor predichos (eje horizontal), con las predicciones fuera de fold del XGBoost Tweedie monótono y corregido. La diagonal discontinua es lo que pasaría si todos los viajes aportaran lo mismo.", fig.height = 3.2, out.width = "70%"}
 xg_marcas <- tibble(viajes = c(0.01, 0.05, 0.10)) |> mutate(error = map_dbl(viajes, xg_parte))
 ggplot(xg_conc, aes(viajes, error)) +
   geom_abline(linetype = "dashed", colour = "grey60") +
@@ -1097,7 +1273,7 @@ igual; con los datos disponibles no se puede saber cuáles.
 **Qué implica para la elección del modelo final.** La regla del proyecto sigue valiendo, y este
 episodio la refuerza: se decide con la validación cruzada, una medida con 6.034 viajes, ocho veces
 mayor que la mitad pública. La clasificación final, además, se calcula con la otra mitad del test,
-que tendrá su propio azar. Por ese criterio, el mejor candidato es el XGBoost Tweedie corregido
+que tendrá su propio azar. Por ese criterio, el mejor candidato es el XGBoost Tweedie monótono y corregido
 (`r num(v_r(val_m$xgb, "cv"), 1)` € en validación cruzada). Como Kaggle permite elegir dos envíos
 para la clasificación final, tiene sentido que el segundo sea de otra familia de modelos, para no
 depender de uno solo. La elección se cierra en el último apartado.

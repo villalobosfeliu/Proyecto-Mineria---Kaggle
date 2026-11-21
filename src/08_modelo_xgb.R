@@ -4,7 +4,8 @@
 #
 # Entrada: data/processed/05_datos.rds, data/processed/folds.rds
 # Salida:  data/processed/08x_resultados.rds
-#          submissions/AAAA-MM-DD_xgb.csv (Tweedie) y _xgb_cuadratico_ajustado.csv
+#          submissions/AAAA-MM-DD_xgb_tweedie_final.csv (modelo final), _xgb.csv (Tweedie sin
+#          restricción, el que se envió) y _xgb_cuadratico_ajustado.csv
 #
 # Por qué boosting después del random forest: el bosque promedia árboles
 # independientes (bagging) y su predicción tiende a la media de los viajes
@@ -20,6 +21,8 @@
 #   2. Complejidad de cada árbol: max_depth x min_child_weight.
 #   3. Aleatorización: colsample_bytree x subsample.
 #   4. Tasa de aprendizaje (eta) más baja con más rondas.
+# Después, para la Tweedie: restricción de monotonía en las noches (4a) y
+# corrección del sesgo con un factor multiplicativo (4b).
 # En cada combinación se entrena hasta MAX_RONDAS y se mide el RMSE cada 100
 # rondas, así que el número de rondas también se elige por CV.
 #
@@ -193,33 +196,65 @@ ajustes <- list(tweedie = ajustar(mejor_obj), cuadratico = ajustar("Error cuadr�
 map(ajustes, \(a) c(a$params[c("objective", "max_depth", "min_child_weight", "colsample_bytree",
                                  "subsample", "eta")], rondas = a$rondas, rmse_cv = a$cv_final$rmse))
 
+# 4a. Restricción de monotonía en la Tweedie ----------------------------------------
+# A igualdad del resto, un viaje con más noches no puede costar menos. XGBoost
+# permite imponerlo: los cortes por esas variables solo pueden hacer crecer la
+# predicción. Evita que el modelo, con pocos viajes largos y caros, aprenda saltos
+# hacia abajo que no tienen sentido, y mejora justo la cola cara (08c_viajes_caros.R
+# comprueba que la mejora se repite con otras semillas). Mismo criterio de siempre:
+# se adopta si mejora el RMSE de validación cruzada en más de 1 €.
+restriccion <- function(vars) as.integer(colnames(X) %in% vars)
+opciones_mono <- list(
+  "Sin restricción"   = character(0),
+  "Noches"            = c("NPERNOC", "LOG_NPERNOC"),
+  "Noches y personas" = c("NPERNOC", "LOG_NPERNOC", "MIEMV", "MIEMV_15MAS", "MIEMV_15MENOS")
+)
+cv_mono <- imap(opciones_mono, \(v, nombre) {
+  if (length(v) == 0) return(ajustes$tweedie$cv_final)
+  cv_xgb(c(ajustes$tweedie$params, list(monotone_constraints = restriccion(v))),
+         nombre = paste("Monotonía:", nombre))
+})
+tabla_mono <- imap(cv_mono, \(cv, nombre) fila(cv, restriccion = nombre)) |> list_rbind()
+tabla_mono
+mejor_mono <- names(cv_mono)[which.min(map_dbl(cv_mono, "rmse"))]
+if (cv_mono[[mejor_mono]]$rmse > cv_mono[["Sin restricción"]]$rmse - 1) mejor_mono <- "Sin restricción"
+monotonas    <- opciones_mono[[mejor_mono]]
+cv_tw_final  <- cv_mono[[mejor_mono]]
+params_final <- c(ajustes$tweedie$params,
+                  if (length(monotonas)) list(monotone_constraints = restriccion(monotonas)))
+rondas_final <- cv_tw_final$rondas
+mejor_mono; rondas_final
+
 # 4b. Corrección del sesgo de la Tweedie ---------------------------------------------
-# La Tweedie predice de media unos 8 € por debajo del gasto real: trabaja en escala
+# La Tweedie predice de media algo por debajo del gasto real: trabaja en escala
 # logarítmica y el ajuste encoge las correcciones de los árboles hacia el centro.
 # Se corrige multiplicando todas las predicciones por un único factor, gasto medio
 # real / predicción media. Es un hiperparámetro más y se estima con validación
 # cruzada: para evaluarlo sin trampa, el factor de cada fold se calcula solo con
 # las predicciones fuera de fold de los otros cuatro.
-oof_tw     <- ajustes$tweedie$cv_final$oof
-factor_k   <- sapply(1:5, \(k) mean(y[fold != k]) / mean(oof_tw[fold != k]))
-oof_tw_cal <- oof_tw * factor_k[fold]
-factor_cal <- mean(y) / mean(oof_tw)   # el que se aplica al modelo final
+oof_tw     <- ajustes$tweedie$cv_final$oof    # Tweedie sin restricción ni corrección
+oof_mono   <- cv_tw_final$oof                 # con la restricción elegida, sin corregir
+factor_k   <- sapply(1:5, \(k) mean(y[fold != k]) / mean(oof_mono[fold != k]))
+oof_final  <- oof_mono * factor_k[fold]
+factor_cal <- mean(y) / mean(oof_mono)        # el que se aplica al modelo final
 calibracion <- list(factor = factor_cal, factor_fold = factor_k,
-                    rmse_sin = rmse(y, oof_tw), rmse_con = rmse(y, oof_tw_cal),
-                    sesgo_sin = mean(y - oof_tw), sesgo_con = mean(y - oof_tw_cal))
+                    rmse_sin = rmse(y, oof_mono), rmse_con = rmse(y, oof_final),
+                    sesgo_sin = mean(y - oof_mono), sesgo_con = mean(y - oof_final))
 str(calibracion)
 
-# En 00_funciones.R: XGB_TWEEDIE (el modelo final, xgb_ajustado, con su factor de
-# calibración) y XGB_CUADRATICO.
-comprobar <- function(a, ref, factor = NULL) {
-  ok <- isTRUE(all.equal(a$params[order(names(a$params))],
-                         ref[sort(setdiff(names(ref), c("nrounds", "calibracion")))])) &&
-    ref$nrounds == a$rondas &&
+# En 00_funciones.R: XGB_TWEEDIE (el modelo final, xgb_ajustado, con su restricción
+# de monotonía y su factor de calibración) y XGB_CUADRATICO.
+comprobar <- function(params, rondas, ref, monot = NULL, factor = NULL) {
+  base <- params[names(params) != "monotone_constraints"]
+  ok <- isTRUE(all.equal(base[order(names(base))],
+                         ref[sort(setdiff(names(ref), c("nrounds", "calibracion", "monotonas")))])) &&
+    ref$nrounds == rondas &&
+    (is.null(monot) || identical(sort(monot), sort(ref$monotonas %||% character(0)))) &&
     (is.null(factor) || isTRUE(all.equal(round(factor, 4), ref$calibracion)))
-  if (!ok) warning("La elección (", a$objetivo, ") no coincide con 00_funciones.R: actualizarlo")
+  if (!ok) warning("La configuración elegida no coincide con 00_funciones.R: actualizarlo")
 }
-comprobar(ajustes$tweedie, XGB_TWEEDIE, factor_cal)
-comprobar(ajustes$cuadratico, XGB_CUADRATICO)
+comprobar(params_final, rondas_final, XGB_TWEEDIE, monotonas, factor_cal)
+comprobar(ajustes$cuadratico$params, ajustes$cuadratico$rondas, XGB_CUADRATICO)
 
 # 5. Comparación con el random forest y combinación -----------------------------------
 # Mismos folds, así que la comparación es emparejada (fold a fold). Además se
@@ -236,10 +271,11 @@ combinacion
 por_fold <- function(p) sapply(1:5, \(k) rmse(y[fold == k], p[fold == k]))
 media <- function(a) (p_rf + a$cv_final$oof) / 2
 comparacion <- tibble(
-  modelo   = c("Random forest ajustado", "XGBoost Tweedie ajustado", "XGBoost Tweedie calibrado",
+  modelo   = c("Random forest ajustado", "XGBoost Tweedie ajustado",
+               "XGBoost Tweedie monótono", "XGBoost Tweedie monótono corregido",
                "XGBoost error cuadrático ajustado",
                "Media RF + XGBoost Tweedie (50/50)", "Media RF + XGBoost error cuadrático (50/50)"),
-  oof      = list(p_rf, oof_tw, oof_tw_cal, ajustes$cuadratico$cv_final$oof,
+  oof      = list(p_rf, oof_tw, oof_mono, oof_final, ajustes$cuadratico$cv_final$oof,
                   media(ajustes$tweedie), media(ajustes$cuadratico))
 ) |>
   mutate(rmse_cv  = map_dbl(oof, \(p) rmse(y, p)),
@@ -252,10 +288,10 @@ comparacion |> select(-por_fold)
 
 # 6. Modelos finales y envíos -----------------------------------------------------------
 vars <- predictores(d)
-entrenar_final <- function(a, sufijos, factores = 1) {
+entrenar_final <- function(params, rondas, sufijos, factores = 1) {
   set.seed(SEMILLA)
-  m <- xgb.train(params = c(a$params, nthread = HILOS),
-                 data = xgb.DMatrix(X, label = y), nrounds = a$rondas, verbose = 0)
+  m <- xgb.train(params = c(params, nthread = HILOS),
+                 data = xgb.DMatrix(X, label = y), nrounds = rondas, verbose = 0)
   pred <- pmax(predict(m, xgb.DMatrix(X_all[!train, ])), 0)  # el error cuadrático puede dar < 0
   print(summary(pred))
   walk2(sufijos, factores, \(s, f) escribir_submission(d$ID[!train], pred * f, s))
@@ -266,15 +302,17 @@ entrenar_final <- function(a, sufijos, factores = 1) {
     group_by(variable) |> summarise(ganancia = sum(Gain)) |> arrange(desc(ganancia))
   list(pred_test = summary(pred), media_test = mean(pred), importancia = imp)
 }
-# Tweedie: sin corregir (el que se envió) y calibrada (el modelo final)
-finales <- list(tweedie    = entrenar_final(ajustes$tweedie, c("xgb", "xgb_tweedie_calibrado"),
-                                            c(1, factor_cal)),
-                cuadratico = entrenar_final(ajustes$cuadratico, "xgb_cuadratico_ajustado"))
+finales <- list(
+  tweedie    = entrenar_final(ajustes$tweedie$params, ajustes$tweedie$rondas, "xgb"),  # el que se envió
+  final      = entrenar_final(params_final, rondas_final, "xgb_tweedie_final", factor_cal),
+  cuadratico = entrenar_final(ajustes$cuadratico$params, ajustes$cuadratico$rondas, "xgb_cuadratico_ajustado")
+)
 map(finales, "media_test"); mean(y)
 
 # Para el informe. Los campos "planos" (objetivos, rejilla_arbol, params...) son
-# los del Tweedie, como en la primera versión; los del error cuadrático, en
-# ajustes$cuadratico y finales$cuadratico.
+# los del ajuste de la Tweedie; los del error cuadrático, en ajustes$cuadratico; la
+# restricción de monotonía, en monotonia; el modelo final (Tweedie monótona y
+# corregida), en oof$pred_calibrado, calibracion y finales$final.
 quitar_oof <- function(a) { a$cv_final <- a$cv_final[c("rmse", "rmse_sd", "por_fold", "curva")]; a }
 saveRDS(
   list(objetivos = tabla_objetivos, mejor_obj = mejor_obj,
@@ -282,10 +320,13 @@ saveRDS(
        eta = ajustes$tweedie$eta, params = ajustes$tweedie$params, rondas = ajustes$tweedie$rondas,
        curva_final = ajustes$tweedie$cv_final$curva,
        cv_final = ajustes$tweedie$cv_final[c("rmse", "rmse_sd", "por_fold")],
-       oof = tibble(ID = ids, real = y, fold = fold, pred = oof_tw, pred_calibrado = oof_tw_cal,
-                    pred_cuadratico = ajustes$cuadratico$cv_final$oof, pred_rf = p_rf),
+       monotonia = list(tabla = tabla_mono, elegida = mejor_mono, variables = monotonas,
+                        rondas = rondas_final, curva = cv_tw_final$curva),
+       oof = tibble(ID = ids, real = y, fold = fold, pred = oof_tw, pred_monotono = oof_mono,
+                    pred_calibrado = oof_final, pred_cuadratico = ajustes$cuadratico$cv_final$oof,
+                    pred_rf = p_rf),
        ajustes = map(ajustes, quitar_oof), calibracion = calibracion,
        comparacion = comparacion, combinacion = combinacion,
-       importancia = finales$tweedie$importancia, finales = finales),
+       importancia = finales$final$importancia, finales = finales),
   here("data", "processed", "08x_resultados.rds")
 )
