@@ -595,7 +595,8 @@ xg_m   <- function(patron, campo = "rmse_cv") xg_cmp[[campo]][str_detect(xg_cmp$
 xg_rf  <- xg_m("^Random")
 
 # RMSE público de Kaggle (submissions/registro.md): se copia a mano tras cada envío
-pub <- c(baseline = 243.98, rf = 199.67, tweedie = 202.52, ec_sin_ajustar = 197.41, ec = 200.86)
+pub <- c(baseline = 243.98, rf = 199.67, tweedie = 202.52, ec_sin_ajustar = 197.41, ec = 200.86,
+         final = 190.81)
 ```
 
 ### Por qué un segundo método
@@ -945,6 +946,40 @@ xg$monotonia$tabla |>
   kable(caption = "Etapa de monotonía en el ajuste del XGBoost Tweedie (08_modelo_xgb.R)", align = "lrrr")
 ```
 
+**Reajuste con la restricción puesta.** La complejidad de los árboles y la aleatorización se habían
+elegido sin la restricción, y la restricción cambia el modelo: al frenar por sí misma una forma de
+sobreajuste, podría admitir árboles más detallados. Por eso se repitieron las etapas 2 y 3 del
+ajuste con la restricción puesta:
+
+```{r caros-reajuste-setup, include = FALSE}
+xr <- xg$reajuste
+xr_pf <- function(patron) xg_cmp$por_fold[[which(str_detect(xg_cmp$modelo, patron))]]
+xr_antes <- xg$monotonia$tabla |> filter(restriccion == xg$monotonia$elegida)
+```
+
+```{r caros-reajuste, fig.cap = "Tweedie con la restricción de monotonía: RMSE de validación cruzada (€, sin corregir) según la profundidad y el peso mínimo de hoja. En negrita, la combinación elegida; compárese con el mapa equivalente sin la restricción.", fig.height = 3, out.width = "75%"}
+xg_mapa(xr$rejilla_arbol, min_child_weight, max_depth, "Peso mínimo de hoja", "Profundidad",
+        c(xr$params$min_child_weight, xr$params$max_depth))
+```
+
+```{r caros-reajuste-tabla}
+tibble(
+  ` ` = c("Profundidad", "Peso mínimo de hoja", "Variables por árbol", "Viajes por árbol", "Rondas",
+          "RMSE CV (€, sin corregir)", "RMSE por fold"),
+  `Antes del reajuste` = c(xg$params$max_depth, num(xg$params$min_child_weight, 0),
+                           pct(xg$params$colsample_bytree, 0), pct(xg$params$subsample, 0),
+                           num(xg$monotonia$rondas, 0), num(xr_antes$rmse_cv, 2),
+                           paste(num(xr_pf("Tweedie monótono$"), 0), collapse = " · ")),
+  `Reajustado` = c(xr$params$max_depth, num(xr$params$min_child_weight, 0),
+                   pct(xr$params$colsample_bytree, 0), pct(xr$params$subsample, 0),
+                   num(xr$rondas, 0), num(xr$rmse, 2),
+                   paste(num(xr_pf("reajustado"), 0), collapse = " · "))
+) |>
+  kable(caption = "XGBoost Tweedie con la restricción de monotonía, antes y después del reajuste", align = "lrr")
+```
+
+`r if (isTRUE(xr$hecho)) paste0("Con la restricción, la mejor combinación pasa a **hojas sin tamaño mínimo** (peso ", num(xr$params$min_child_weight, 0), " en lugar de ", num(xg$params$min_child_weight, 0), ") y al ", pct(xr$params$colsample_bytree, 0), " de las variables por árbol (antes el ", pct(xg$params$colsample_bytree, 0), "). Es lo que se esperaba: sin la restricción, las hojas pequeñas sobreajustaban (en el mapa sin restricción, el peso 1 era peor que el 500 con profundidad 6); con ella, el modelo puede afinar más sin aprender saltos falsos. El RMSE baja de ", num(xr$rmse_antes, 2), " a ", num(xr$rmse, 2), " € (", num(xr$rmse_antes - xr$rmse, 1), " € menos), por encima del margen de 1 €, y mejora en ", local({n <- sum(xr_pf("reajustado") < xr_pf("Tweedie monótono$")); if (n == 5) "los cinco" else paste(n, "de los cinco")}), " *folds*, así que se adopta.") else "El reajuste no mejora más de 1 €, así que se mantiene la configuración anterior."`
+
 Lo que este apartado no consigue también es un resultado: el error que queda en los viajes caros
 es, en su mayor parte, imposible de reducir con las variables disponibles. Un viaje de 4.000 € y
 otro de 1.000 € pueden tener exactamente las mismas características en la encuesta.
@@ -1021,7 +1056,7 @@ tibble(
 El sesgo desaparece y el error baja `r num(xg_cal$rmse_sin - xg_cal$rmse_con, 1)` €. Es poco, porque
 el sesgo era pequeño (un `r pct(xg_cal$sesgo_sin / mean(xg_oof$real), 1)` del gasto medio), pero es
 una mejora sin coste: un solo número, estable entre *folds* y estimado con 6.000 viajes. El XGBoost
-resultante, Tweedie con la restricción de monotonía en las noches y corregido con un factor de
+resultante, Tweedie con la restricción de monotonía en las noches, reajustado y corregido con un factor de
 `r num(xg_cal$factor, 4)` (`xgb_ajustado()` en `00_funciones.R`), es el que se valora a
 continuación y el que se compara con los demás modelos.
 
@@ -1035,8 +1070,8 @@ vx_d  <- v_deciles(vx)
 vx_dest <- function(m, destino, campo = "rmse") m$por_destino[[campo]][m$por_destino$destino == destino]
 ```
 
-Se valora la versión final del XGBoost: Tweedie con la restricción de monotonía en las noches y
-corregida, la mejor en validación cruzada.
+Se valora la versión final del XGBoost: Tweedie con la restricción de monotonía en las noches,
+reajustada y corregida, la mejor en validación cruzada.
 
 ```{r val-x-ficha}
 v_ficha(vx)
@@ -1078,7 +1113,7 @@ v_calibracion(vx)
   más caros sigue concentrando el `r pct(vx_t$parte_error[5], 0)` del error cuadrático, con una
   infrapredicción media de `r num(vx_t$error_medio[5], 0)` €: el límite que comparten todos los
   modelos. El peor caso es un viaje de `r num(vx$peores$real[1], 0)` € (`r vx$peores$NPERNOC[1]`
-  noches en España, `r tolower(as.character(vx$peores$ALOJAPRIN[1]))`) que el XGBoost predice en
+  noches, destino `r if (vx$peores$PAISDEST[1] == "España") "España" else as.character(vx$peores$PAISDEST[1])`, alojamiento `r tolower(as.character(vx$peores$ALOJAPRIN[1]))`) que el XGBoost predice en
   `r num(vx$peores$pred[1], 0)` € (el bosque, en `r num(vr$oof$pred[vr$oof$ID == vx$oof$ID[which.max(abs(vx$oof$real - vx$oof$pred))]], 0)` €):
   con las variables disponibles no hay nada que lo distinga de viajes que gastaron mucho menos.
 - **Calibración.** Bien calibrado en todo el rango (entre el `r pct(min(vx_d$cociente), 0)` y el
@@ -1160,22 +1195,29 @@ debajo del margen de 1 €.
 ```{r xgb-kaggle-setup, include = FALSE}
 xg_env <- tibble(
   envio = c("Baseline (RF por defecto)", "Random forest ajustado", "XGBoost Tweedie ajustado",
-            "XGBoost cuadrático sin ajustar", "XGBoost cuadrático ajustado"),
+            "XGBoost cuadrático sin ajustar", "XGBoost cuadrático ajustado",
+            "XGBoost Tweedie monótono y corregido"),
   cv  = c(mod_rmse("^Random Forest \\(euros"), aj$cv_final$rmse, xg_tw$cv_final$rmse,
-          xg_obj_rmse("cuadr"), xg_ec$cv_final$rmse),
-  pub = unname(pub[c("baseline", "rf", "tweedie", "ec_sin_ajustar", "ec")])
+          xg_obj_rmse("cuadr"), xg_ec$cv_final$rmse, v_r(val_m$xgb, "cv")),
+  pub = unname(pub[c("baseline", "rf", "tweedie", "ec_sin_ajustar", "ec", "final")])
 ) |>
   mutate(envio = fct_inorder(envio))
+xg_pub4 <- pub[c("rf", "tweedie", "ec_sin_ajustar", "ec")]  # el bosque y los tres primeros XGBoost
 # ¿Cuánto varía la diferencia entre dos modelos en una muestra de 755 viajes, como
-# la mitad pública? Submuestras de las predicciones fuera de fold.
+# la mitad pública? Submuestras de las predicciones fuera de fold, con el bosque que
+# se envió (el ajustado sin las variables nuevas, de 08_resultados.rds).
+xg_sim_d <- xg_oof |> inner_join(select(aj$oof, ID, pred_rf_env = pred), by = "ID")
 set.seed(SEMILLA)
 xg_sim <- replicate(5000, {
-  i <- sample(nrow(xg_oof), 755)
-  rmse(xg_oof$real[i], xg_oof$pred[i]) - rmse(xg_oof$real[i], xg_oof$pred_rf[i])
+  i <- sample(nrow(xg_sim_d), 755)
+  rf_i <- rmse(xg_sim_d$real[i], xg_sim_d$pred_rf_env[i])
+  c(tweedie = rmse(xg_sim_d$real[i], xg_sim_d$pred[i]) - rf_i,
+    final   = rmse(xg_sim_d$real[i], xg_sim_d$pred_calibrado[i]) - rf_i)
 })
-xg_sd_sim   <- sd(xg_sim)
+xg_sd_sim   <- sd(xg_sim["tweedie", ])
 xg_obs      <- pub[["tweedie"]] - pub[["rf"]]
-xg_p_pierde <- mean(xg_sim >= xg_obs)
+xg_p_pierde <- mean(xg_sim["tweedie", ] >= xg_obs)
+xg_p_final  <- mean(xg_sim["final", ] >= pub[["final"]] - pub[["rf"]])
 # Concentración del error: qué parte del error cuadrático aportan los viajes peor predichos
 xg_e2   <- sort((xg_oof$real - xg_oof$pred_calibrado)^2, decreasing = TRUE)
 xg_conc <- tibble(viajes = seq_along(xg_e2) / length(xg_e2), error = cumsum(xg_e2) / sum(xg_e2))
@@ -1183,10 +1225,10 @@ xg_parte <- function(p) xg_conc$error[which(xg_conc$viajes >= p)[1]]
 ```
 
 La validación cruzada estima el error con viajes que el modelo no ha visto, pero la prueba real es
-el test. Se hicieron cinco envíos a Kaggle, cuya clasificación pública usa la mitad del test (unos
+el test. Se hicieron seis envíos a Kaggle, cuya clasificación pública usa la mitad del test (unos
 750 viajes):
 
-```{r xgb-kaggle, fig.cap = "Cada envío, con su RMSE de validación cruzada (círculo) y su RMSE en la clasificación pública de Kaggle (triángulo). En validación cruzada los modelos se separan hasta 60 €; en la pública, los cuatro últimos quedan en 5 €.", fig.height = 3, out.width = "85%"}
+```{r xgb-kaggle, fig.cap = paste0("Cada envío, con su RMSE de validación cruzada (círculo) y su RMSE en la clasificación pública de Kaggle (triángulo). En validación cruzada los envíos se separan hasta ", num(diff(range(xg_env$cv)), 0), " €; en la pública, el bosque ajustado y los tres primeros XGBoost quedan a ", num(diff(range(xg_pub4)), 0), " € entre sí."), fig.height = 3.4, out.width = "85%"}
 xg_env |>
   pivot_longer(c(cv, pub), names_to = "medida", values_to = "rmse") |>
   mutate(medida = if_else(medida == "cv", "Validación cruzada", "Kaggle público")) |>
@@ -1198,7 +1240,7 @@ xg_env |>
   theme_minimal() + theme(legend.position = "top")
 ```
 
-Hay tres hechos en el gráfico:
+Hay cuatro hechos en el gráfico:
 
 - **La nota pública siempre sale peor que la validación cruzada**, entre
   `r num(min(xg_env$pub - xg_env$cv), 0)` y `r num(max(xg_env$pub - xg_env$cv), 0)` € según el envío.
@@ -1207,10 +1249,16 @@ Hay tres hechos en el gráfico:
 - **La primera mejora sí se trasladó.** Del baseline al random forest ajustado, el RMSE baja
   `r num(xg_env$cv[1] - xg_env$cv[2], 0)` € en validación cruzada y `r num(xg_env$pub[1] - xg_env$pub[2], 0)` € en la pública: una mejora grande y
   obtenida con validación cruzada se mantiene en viajes que el modelo no ha visto.
-- **Los cuatro últimos envíos quedan casi empatados** en la pública
-  (`r num(min(pub[-1]), 1)`-`r num(max(pub[-1]), 1)` €), aunque en validación cruzada el XGBoost gana
-  al bosque por 14-17 €. El orden incluso se invierte: la Tweedie, la mejor en validación cruzada, es
-  la peor de los cuatro en la pública.
+- **El bosque ajustado y los tres primeros XGBoost quedan casi empatados** en la pública
+  (`r num(min(xg_pub4), 1)`-`r num(max(xg_pub4), 1)` €), aunque en validación cruzada esos XGBoost
+  ganan al bosque por `r num(min(xg_env$cv[2] - xg_env$cv[3:5]), 0)`-`r num(max(xg_env$cv[2] - xg_env$cv[3:5]), 0)` €.
+  El orden incluso se invierte: la Tweedie, la mejor de los tres en validación cruzada, es la peor
+  de los cuatro en la pública.
+- **El último envío, el XGBoost Tweedie monótono y corregido, saca la mejor nota pública del
+  equipo**: `r num(pub[["final"]], 1)` €, `r num(pub[["tweedie"]] - pub[["final"]], 1)` € menos
+  que la Tweedie sin restricción y `r num(pub[["rf"]] - pub[["final"]], 1)` € menos que el bosque.
+  Va en la dirección de la validación cruzada, pero con mucha menos ventaja: en validación cruzada
+  gana al bosque por `r num(xg_env$cv[2] - xg_env$cv[6], 0)` €.
 
 **Por qué unos pocos viajes deciden la nota.** El RMSE eleva cada error al cuadrado, así que un error
 de 3.000 € pesa tanto como novecientos errores de 100 €. El gráfico siguiente ordena los viajes de
@@ -1239,8 +1287,8 @@ viajes difíciles le toquen y de cómo los falle: con 750 viajes, uno solo de 6.
 muestras de 755 viajes de las predicciones fuera de *fold* y en cada una se calcula la diferencia de
 RMSE entre el XGBoost y el bosque.
 
-```{r xgb-ruido, fig.cap = "Diferencia de RMSE entre el XGBoost Tweedie y el random forest en 5.000 muestras de 755 viajes de las predicciones fuera de fold (la mitad pública tiene ese tamaño). La línea roja es la diferencia observada en Kaggle.", fig.height = 3, out.width = "75%"}
-ggplot(tibble(dif = xg_sim), aes(dif)) +
+```{r xgb-ruido, fig.cap = "Diferencia de RMSE entre el XGBoost Tweedie ajustado y el random forest ajustado (los dos primeros que se compararon en Kaggle) en 5.000 muestras de 755 viajes de las predicciones fuera de fold (la mitad pública tiene ese tamaño). La línea roja es la diferencia observada en Kaggle.", fig.height = 3, out.width = "75%"}
+ggplot(tibble(dif = xg_sim["tweedie", ]), aes(dif)) +
   geom_histogram(bins = 60, fill = "steelblue", colour = "white") +
   geom_vline(xintercept = 0, colour = "grey40") +
   geom_vline(xintercept = xg_obs, colour = "red", linewidth = 0.9) +
@@ -1250,9 +1298,9 @@ ggplot(tibble(dif = xg_sim), aes(dif)) +
 ```
 
 La diferencia varía con una desviación típica de **`r num(xg_sd_sim, 1)` €**: en una muestra de ese
-tamaño, el azar de qué viajes caen en ella mueve la comparación entre dos modelos casi 20 € arriba o
-abajo. La nota pública no puede ordenar modelos que se diferencian en unos pocos euros, y por eso
-los cuatro últimos envíos parecen empatados.
+tamaño, el azar de qué viajes caen en ella mueve la comparación entre dos modelos unos
+`r num(2 * xg_sd_sim, 0)` € arriba o abajo. La nota pública no puede ordenar modelos que se
+diferencian en unos pocos euros, y por eso el bosque y los tres primeros XGBoost parecen empatados.
 
 Esta conclusión llegó tarde, y conviene contarlo. Tras el envío de la Tweedie se pensó que la culpa
 era su sesgo, y el error cuadrático sin ajustar, enviado para comprobarlo, sacó mejor nota. Pero el
@@ -1263,18 +1311,26 @@ real (se corrigió en el apartado del XGBoost), pero su efecto, menos de 1 €, 
 nota pública.
 
 También se descartaron otras explicaciones: los ficheros eran correctos (los 1.509 viajes, en
-orden, con predicciones dentro del rango visto en validación cruzada) y train y test no se
-distinguen (un modelo entrenado para separarlos acierta como el azar, AUC = 0,51). Lo que queda sin
+orden, con predicciones dentro del rango visto en validación cruzada), train y test no se
+distinguen (un modelo entrenado para separarlos acierta como el azar, AUC = 0,51) y no hay ninguna
+fuga del gasto que infle la validación cruzada (ninguna variable nueva ni la imputación usan el
+gasto, y no se quitó ni se recortó ningún viaje de train). Lo que queda sin
 explicar del todo es la línea roja del histograma: si la mitad pública fuera como nuestros datos, que
-el XGBoost pierda frente al bosque ocurriría solo en un `r pct(xg_p_pierde, 0)` de las muestras. Lo
-más probable es que esa mitad contenga algunos viajes atípicos que perjudican a todos los XGBoost por
-igual; con los datos disponibles no se puede saber cuáles.
+el XGBoost pierda frente al bosque ocurriría solo en un `r pct(xg_p_pierde, 1)` de las muestras. El
+último envío apunta en la misma dirección: el XGBoost final, que en validación cruzada gana al bosque
+por `r num(xg_env$cv[2] - xg_env$cv[6], 0)` €, en la pública le gana por
+`r num(pub[["rf"]] - pub[["final"]], 0)` €, y una ventaja así de pequeña solo sale en un
+`r pct(xg_p_final, 0)` de las muestras. Lo más probable es que esa mitad contenga algunos viajes
+atípicos que perjudican a todos los XGBoost por igual; con los datos disponibles no se puede saber
+cuáles.
 
 **Qué implica para la elección del modelo final.** La regla del proyecto sigue valiendo, y este
 episodio la refuerza: se decide con la validación cruzada, una medida con 6.034 viajes, ocho veces
 mayor que la mitad pública. La clasificación final, además, se calcula con la otra mitad del test,
 que tendrá su propio azar. Por ese criterio, el mejor candidato es el XGBoost Tweedie monótono y corregido
-(`r num(v_r(val_m$xgb, "cv"), 1)` € en validación cruzada). Como Kaggle permite elegir dos envíos
+(`r num(v_r(val_m$xgb, "cv"), 1)` € en validación cruzada). Su nota pública, la mejor del equipo,
+es coherente con esa elección, pero no la confirma: con el ruido medido arriba, tampoco la habría
+cambiado si hubiera salido peor. Como Kaggle permite elegir dos envíos
 para la clasificación final, tiene sentido que el segundo sea de otra familia de modelos, para no
 depender de uno solo. La elección se cierra en el último apartado.
 

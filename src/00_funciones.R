@@ -138,15 +138,18 @@ matriz_xgb <- function(datos) {
 # Las dos versiones de XGBoost ajustadas por validación cruzada en 08_modelo_xgb.R:
 # - XGB_TWEEDIE: la mejor en validación cruzada (xgb_ajustado). Pérdida Tweedie,
 #   con restricción de monotonía en las noches ("monotonas": a igualdad del resto,
-#   más noches no pueden dar menos gasto; 163,5 -> 159,9 en CV) y corrección del
-#   sesgo ("calibracion": gasto medio / predicción media, estimado con las
-#   predicciones fuera de fold; sin ella predice 7,7 € por debajo): 159,4 en CV.
+#   más noches no pueden dar menos gasto; 163,5 -> 159,9 en CV), complejidad y
+#   aleatorización reajustadas con la restricción puesta (hojas sin mínimo, 60 %
+#   de las variables por árbol; -> 157,5) y corrección del sesgo ("calibracion":
+#   gasto medio / predicción media, estimado con las predicciones fuera de fold;
+#   sin ella predice 7,7 € por debajo): 156,8 en CV.
 # - XGB_CUADRATICO: optimiza la métrica tal cual y no tiene sesgo (166,9 en CV).
-#   En Kaggle ninguna se distingue del random forest (ruido de unos 9 €).
+#   En la pública de Kaggle, la Tweedie final saca 190,8 € (la mejor del equipo) y el
+#   random forest 199,7 €; con ~755 viajes, diferencias así caben en el ruido.
 XGB_TWEEDIE <- list(objective = "reg:tweedie", tweedie_variance_power = 1.2, eta = 0.02,
-                    max_depth = 6, min_child_weight = 500, subsample = 0.8,
-                    colsample_bytree = 0.9, tree_method = "hist", nrounds = 1300,
-                    monotonas = c("NPERNOC", "LOG_NPERNOC"), calibracion = 1.0154)
+                    max_depth = 6, min_child_weight = 1, subsample = 0.8,
+                    colsample_bytree = 0.6, tree_method = "hist", nrounds = 1200,
+                    monotonas = c("NPERNOC", "LOG_NPERNOC"), calibracion = 1.0153)
 XGB_CUADRATICO <- list(objective = "reg:squarederror", eta = 0.02,
                        max_depth = 4, min_child_weight = 1, subsample = 0.8,
                        colsample_bytree = 0.6, tree_method = "hist", nrounds = 3800)
