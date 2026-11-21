@@ -271,10 +271,25 @@ aj$importancia |>
         align = "rlr")
 ```
 
-Las variables importantes son las mismas que en el baseline; lo que cambia no es qué usa el bosque,
-sino con qué frecuencia puede usar las mejores. Este modelo, `rf_ajustado()` en `00_funciones.R`,
-es la nueva referencia para la fase de selección de variables y para la comparación con otros
-métodos.
+```{r ajuste-importancia-cifras, include = FALSE}
+aj_top <- aj$importancia |> slice_head(n = 10)
+aj_pos <- function(v) aj$importancia |> filter(variable == v)
+```
+
+**El conjunto de variables importantes es casi el mismo**: las 10 primeras del modelo ajustado
+están entre las `r max(aj_top$puesto_baseline)` primeras del baseline. **El orden, en cambio, sí
+cambia**, y de forma coherente con lo que hace `mtry`. Con `mtry` = 9, en la mayoría de los cortes
+`PAISDEST` no está entre las candidatas, y el árbol recurre a sustitutas que llevan parte de su
+información, como `CCAADEST`, que tiene la categoría "Extranjero". Con `mtry` =
+`r aj$elegido$mtry`, `PAISDEST` está disponible casi siempre: sube al primer puesto y sus sustitutas
+bajan (`CCAADEST` pasa del puesto `r aj_pos("CCAADEST")$puesto_baseline` al
+`r aj_pos("CCAADEST")$puesto`). Por lo mismo, ganan peso variables con mucha información que antes
+quedaban fuera del sorteo, como el alojamiento (`ALOJAPRIN`, del puesto
+`r aj_pos("ALOJAPRIN")$puesto_baseline` al `r aj_pos("ALOJAPRIN")$puesto`). Es un recordatorio de
+que la importancia describe un modelo concreto, no el valor absoluto de cada variable.
+
+Este modelo, `rf_ajustado()` en `00_funciones.R`, es la referencia con la que se evalúan las
+variables nuevas (sección 6) y con la que se compara el XGBoost (siguiente apartado).
 
 ```{r ajuste-kaggle}
 # RMSE público de Kaggle (submissions/registro.md): se copia a mano tras cada envío
