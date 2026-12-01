@@ -21,13 +21,16 @@
 #   2. Complejidad de cada árbol: max_depth x min_child_weight.
 #   3. Aleatorización: colsample_bytree x subsample.
 #   4. Tasa de aprendizaje (eta) más baja con más rondas.
-# Después, para la Tweedie: restricción de monotonía en las noches (4a) y
-# corrección del sesgo con un factor multiplicativo (4b).
+# Después, para la Tweedie: restricción de monotonía en las noches (4a), reajuste
+# de las etapas 2 y 3 con la restricción (4a'), regularización explícita con
+# gamma, lambda y alpha (4a'', del material de clase) y corrección del sesgo con
+# un factor multiplicativo (4b). Por último se evalúa la plantilla "robusta" del
+# laboratorio, log(1 + gasto) con pérdida pseudo-Huber (4c).
 # En cada combinación se entrena hasta MAX_RONDAS y se mide el RMSE cada 100
 # rondas, así que el número de rondas también se elige por CV.
 #
-# Tiempo de ejecución: algo más de una hora (unas 30 validaciones cruzadas de
-# hasta 4.000 rondas). Si se interrumpe, continúa donde se quedó (ver cv_xgb).
+# Tiempo de ejecución: algo más de una hora y media (unas 50 validaciones cruzadas
+# de hasta 4.000 rondas). Si se interrumpe, continúa donde se quedó (ver cv_xgb).
 # ==============================================================================
 
 source(here::here("src", "00_funciones.R"))
@@ -55,8 +58,11 @@ dir.create(dir_cache, showWarnings = FALSE)
 
 # Validación cruzada de una combinación de parámetros: devuelve el RMSE (con
 # todas las predicciones fuera de fold) para cada número de rondas evaluado.
-cv_xgb <- function(params, max_rondas = MAX_RONDAS, nombre = "") {
-  clave  <- rlang::hash(list(params, max_rondas, dim(X), sum(y), SEMILLA))
+# log1p_objetivo = TRUE entrena con log(1 + gasto) y deshace la transformación
+# con exp(x) − 1 antes de medir el RMSE en euros (plantilla del laboratorio, 4c).
+cv_xgb <- function(params, max_rondas = MAX_RONDAS, nombre = "", log1p_objetivo = FALSE) {
+  clave  <- rlang::hash(c(list(params, max_rondas, dim(X), sum(y), SEMILLA),
+                          if (log1p_objetivo) list("log1p")))
   fich   <- file.path(dir_cache, paste0(clave, ".rds"))
   if (file.exists(fich)) {
     res <- readRDS(fich)
@@ -67,13 +73,20 @@ cv_xgb <- function(params, max_rondas = MAX_RONDAS, nombre = "") {
   pred <- matrix(NA_real_, length(y), length(r_eval))
   for (k in 1:5) {
     en <- fold != k
+    etiqueta <- if (log1p_objetivo) log1p(y[en]) else y[en]
+    p_k <- params
+    # Con la pérdida pseudo-Huber, XGBoost 3.2 estima mal el valor de partida
+    # (base_score = 165 en escala log, donde la media es 5,8): se fija en la
+    # mediana de la etiqueta de los viajes de entrenamiento del fold.
+    if (log1p_objetivo && is.null(p_k$base_score)) p_k$base_score <- median(etiqueta)
     set.seed(SEMILLA)
-    m <- xgb.train(params = c(params, nthread = HILOS),
-                   data = xgb.DMatrix(X[en, ], label = y[en]),
+    m <- xgb.train(params = c(p_k, nthread = HILOS),
+                   data = xgb.DMatrix(X[en, ], label = etiqueta),
                    nrounds = max_rondas, verbose = 0)
     dval <- xgb.DMatrix(X[!en, ])
     for (j in seq_along(r_eval)) {
-      pred[!en, j] <- predict(m, dval, iterationrange = c(1, r_eval[j]))
+      p_j <- predict(m, dval, iterationrange = c(1, r_eval[j]))
+      pred[!en, j] <- if (log1p_objetivo) expm1(p_j) else p_j
     }
   }
   curva <- apply(pred, 2, \(p) rmse(y, p))
@@ -249,6 +262,47 @@ if (length(monotonas)) {
 }
 reajustado; params_final[c("max_depth", "min_child_weight", "colsample_bytree", "subsample")]; rondas_final
 
+# 4a''. Regularización explícita: gamma, lambda y alpha (material de clase) -----------
+# Boosting-Mejorado.R (laboratorio) frena el sobreajuste con tres parámetros que
+# hasta aquí estaban en su valor por defecto:
+#   - gamma (min_split_loss): un corte solo se hace si reduce la pérdida al menos gamma.
+#   - lambda (penalización L2): encoge el valor de cada hoja, más cuanto menos peso tiene.
+#   - alpha (penalización L1): anula las hojas cuya corrección es pequeña.
+# El laboratorio usa valores de 0,5 a 2, pensados para pérdidas en las que cada
+# viaje aporta del orden de 1. Con Tweedie las derivadas valen del orden de cientos
+# por viaje (ver min_child_weight), así que se prueban por órdenes de magnitud. Un
+# parámetro cada vez, fijando el mejor de los anteriores; el conjunto se adopta si
+# mejora la validación cruzada en más de 1 €, como cualquier otro cambio.
+reg_valores  <- list(gamma = c(0, 1, 10, 100), lambda = c(1, 10, 100, 1000), alpha = c(0, 10, 100, 1000))
+reg_defecto  <- c(gamma = 0, lambda = 1, alpha = 0)
+cv_antes_reg <- cv_tw_final
+params_reg   <- params_final
+cv_reg       <- cv_tw_final
+tabla_reg    <- tibble()
+for (par in names(reg_valores)) {
+  cv_par <- map(reg_valores[[par]], \(v) {
+    if (v == reg_defecto[[par]]) return(cv_reg)  # el modelo actual, ya evaluado
+    cv_xgb(modifyList(params_reg, setNames(list(v), par)), nombre = sprintf("Regularización: %s = %s", par, v))
+  })
+  t <- tibble(parametro = par, valor = reg_valores[[par]], rmse_cv = map_dbl(cv_par, "rmse"),
+              rondas = map_dbl(cv_par, "rondas"), sd_folds = map_dbl(cv_par, "rmse_sd"),
+              por_fold = map(cv_par, "por_fold"))
+  tabla_reg <- bind_rows(tabla_reg, t)
+  mejor <- which.min(t$rmse_cv)
+  if (t$valor[mejor] != reg_defecto[[par]]) {
+    params_reg[[par]] <- t$valor[mejor]
+    cv_reg <- cv_par[[mejor]]
+  }
+}
+tabla_reg |> select(-por_fold)
+regularizado <- cv_reg$rmse < cv_antes_reg$rmse - 1
+cat(sprintf("Regularización: %.2f (antes %.2f); se adopta: %s\n", cv_reg$rmse, cv_antes_reg$rmse, regularizado))
+if (regularizado) {
+  params_final <- params_reg
+  rondas_final <- cv_reg$rondas
+  cv_tw_final  <- cv_reg
+}
+
 # 4b. Corrección del sesgo de la Tweedie ---------------------------------------------
 # La Tweedie predice de media algo por debajo del gasto real: trabaja en escala
 # logarítmica y el ajuste encoge las correcciones de los árboles hacia el centro.
@@ -266,6 +320,44 @@ calibracion <- list(factor = factor_cal, factor_fold = factor_k,
                     rmse_sin = rmse(y, oof_mono), rmse_con = rmse(y, oof_final),
                     sesgo_sin = mean(y - oof_mono), sesgo_con = mean(y - oof_final))
 str(calibracion)
+
+# 4c. La plantilla "robusta" del laboratorio: log(1 + gasto) y pérdida pseudo-Huber ---
+# Para objetivos asimétricos con valores extremos, Boosting-Mejorado.R propone
+# entrenar con log(1 + gasto), con la pérdida pseudo-Huber (cuadrática para errores
+# pequeños y lineal para los grandes, para que los extremos no dominen el ajuste)
+# y regularización L1/L2, y deshacer la transformación con exp(x) − 1. Se evalúa
+# con nuestros folds en dos versiones: con los parámetros de la plantilla (centro
+# de su rejilla; las rondas, por CV) y con los del modelo final. Como en escala
+# logarítmica se predice algo parecido a la mediana y no a la media, también se
+# mide tras corregir el sesgo con un factor fuera de fold, igual que en 4b.
+plantilla_lab <- list(objective = "reg:pseudohubererror", eta = 0.05, max_depth = 3, gamma = 0.5,
+                      colsample_bytree = 0.7, min_child_weight = 10, subsample = 0.7,
+                      alpha = 1, lambda = 2, tree_method = "hist")
+params_huber <- modifyList(params_final[names(params_final) != "tweedie_variance_power"],
+                           list(objective = "reg:pseudohubererror"))
+robustas <- list(
+  "Plantilla del laboratorio"         = cv_xgb(plantilla_lab, nombre = "log1p + pseudo-Huber (plantilla)",
+                                               log1p_objetivo = TRUE),
+  "Con los parámetros del modelo final" = cv_xgb(params_huber, nombre = "log1p + pseudo-Huber (parámetros finales)",
+                                                 log1p_objetivo = TRUE)
+)
+corregir_oof <- function(oof) {
+  f <- sapply(1:5, \(k) mean(y[fold != k]) / mean(oof[fold != k]))
+  oof * f[fold]
+}
+caros <- y > quantile(y, 0.95)
+fila_robusta <- function(nombre, oof_sin, oof_con, rondas) {
+  tibble(version = nombre, rondas = rondas,
+         rmse_sin = rmse(y, oof_sin), sesgo_sin = mean(y - oof_sin),
+         rmse_con = rmse(y, oof_con), sesgo_con = mean(y - oof_con),
+         rmse_caros = rmse(y[caros], oof_con[caros]), sesgo_caros = mean(y[caros] - oof_con[caros]),
+         rmse_resto = rmse(y[!caros], oof_con[!caros]))
+}
+tabla_robusta <- bind_rows(
+  imap(robustas, \(cv, n) fila_robusta(n, cv$oof, corregir_oof(cv$oof), cv$rondas)) |> list_rbind(),
+  fila_robusta("Modelo final (Tweedie)", oof_mono, oof_final, rondas_final)
+)
+tabla_robusta
 
 # En 00_funciones.R: XGB_TWEEDIE (el modelo final, xgb_ajustado, con su restricción
 # de monotonía y su factor de calibración) y XGB_CUADRATICO.
@@ -298,10 +390,12 @@ media <- function(a) (p_rf + a$cv_final$oof) / 2
 comparacion <- tibble(
   modelo   = c("Random forest ajustado", "XGBoost Tweedie ajustado", "XGBoost Tweedie monótono",
                if (reajustado) "XGBoost Tweedie monótono reajustado",
+               if (regularizado) "XGBoost Tweedie monótono con regularización",
                "XGBoost Tweedie monótono corregido",
                "XGBoost error cuadrático ajustado",
                "Media RF + XGBoost Tweedie (50/50)", "Media RF + XGBoost error cuadrático (50/50)"),
-  oof      = c(list(p_rf, oof_tw, oof_mono_solo), if (reajustado) list(oof_mono),
+  oof      = c(list(p_rf, oof_tw, oof_mono_solo), if (reajustado) list(reajuste$cv_final$oof),
+               if (regularizado) list(cv_reg$oof),
                list(oof_final, ajustes$cuadratico$cv_final$oof,
                     media(ajustes$tweedie), media(ajustes$cuadratico)))
 ) |>
@@ -354,6 +448,11 @@ saveRDS(
                                                rmse = reajuste$cv_final$rmse, rondas = reajuste$rondas,
                                                rmse_antes = cv_mono[[mejor_mono]]$rmse,
                                                params = reajuste$params[names(reajuste$params) != "monotone_constraints"]),
+       regularizacion = list(tabla = tabla_reg, hecho = regularizado, rmse = cv_reg$rmse, rondas = cv_reg$rondas,
+                             por_fold = cv_reg$por_fold, rmse_antes = cv_antes_reg$rmse,
+                             por_fold_antes = cv_antes_reg$por_fold,
+                             valores = params_reg[intersect(names(params_reg), names(reg_defecto))]),
+       robusta = list(tabla = tabla_robusta, plantilla = plantilla_lab),
        params_final = params_final[names(params_final) != "monotone_constraints"], rondas_final = rondas_final,
        oof = tibble(ID = ids, real = y, fold = fold, pred = oof_tw, pred_monotono = oof_mono,
                     pred_calibrado = oof_final, pred_cuadratico = ajustes$cuadratico$cv_final$oof,
