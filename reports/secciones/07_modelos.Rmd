@@ -1512,25 +1512,78 @@ síntoma de que haya que regularizarlo más.
 
 **Cómo usa sus variables principales: dependencia parcial.** La importancia dice cuánto pesa cada
 variable en el modelo, pero no cómo influye: si más noches suben siempre la predicción, cuánto añade
-pagar alojamiento o qué destinos se predicen más caros. Para eso el laboratorio usa los gráficos de
-**dependencia parcial** (`plot(gbm.fit, i = ...)` en `Boosting.R`), que son también la respuesta
-habitual al inconveniente de "caja negra" del *boosting*. Se construyen así
-(`src/08e_dependencia_parcial.R`, con el modelo final entrenado con todo train):
+pagar alojamiento o qué destinos se predicen más caros. Para saberlo se puede hacer un experimento
+con el propio modelo: coger los mismos viajes, cambiarles **una sola cosa** y ver cuánto cambia lo
+que predice. Con el gasto en alojamiento, que solo tiene dos valores, se ve muy fácil:
 
-1. Se toma cada viaje de train y se predice su gasto **cambiando solo una variable** a cada uno de
-   sus valores posibles, con todo lo demás igual. Cada viaje da una curva, su **curva individual**
-   (ICE, *individual conditional expectation*).
-2. La **media de las curvas de todos los viajes** es la dependencia parcial: cómo cambia la
-   predicción media del modelo cuando cambia esa variable.
+```{r val-x-pd-ejemplo}
+tibble(Escenario = c("A", "B"),
+       `Qué se le da al modelo` = c(
+         paste0("Los ", num(nrow(vx$oof), 0), " viajes de train tal como son, pero todos **sin** gasto en alojamiento"),
+         "Los mismos viajes, pero todos **con** gasto en alojamiento"),
+       `Gasto previsto medio` = paste(num(c(pd_av("No"), pd_av("Sí")), 0), "€")) |>
+  kable(caption = "El experimento de la dependencia parcial, con el gasto en alojamiento", align = "clr")
+```
 
-Las variables que llevan la misma información se cambian juntas, para no crear viajes imposibles:
-las noches con su logaritmo y su tramo (`LOG_NPERNOC`, `TRAMO_NOCHES`); el gasto en alojamiento con
-el número de partidas de gasto (`N_PARTIDAS_GASTO`); y la comunidad de destino con la provincia (la
-más visitada de cada comunidad), su frecuencia y `MISMA_CCAA`. El destino se estudia por separado en
-los viajes por España y en los viajes al extranjero, porque pasar un viaje de Andalucía a América
-obligaría a cambiar también el transporte, la provincia y casi todo lo demás.
+En los dos escenarios todo lo demás es idéntico (las noches, el destino, las personas, el
+transporte...), así que la diferencia, `r num(round(pd_av("Sí")) - round(pd_av("No")), 0)` €, es lo
+que el modelo atribuye **solo** al alojamiento. Eso es la **dependencia parcial** de una variable: la
+predicción media del modelo para cada uno de sus valores, dejando el resto de cada viaje como es
+("parcial" porque se mira una variable con las demás fijas). Dos extensiones:
 
-```{r val-x-pd-noches, fig.cap = "Dependencia parcial de las noches en el modelo final. Líneas finas: tres viajes de train, los tres en hotel, a los que solo se les cambian las noches (el punto marca sus noches reales). Línea gruesa: la media de las curvas de todos los viajes de train.", fig.height = 3.4, out.width = "80%"}
+- Si la variable tiene muchos valores, como las noches, el experimento se repite con cada uno (todos
+  los viajes con 1 noche, todos con 2, ..., todos con 45) y las medias forman una **curva**.
+- Si en vez de la media se mira cada viaje por separado, sale una curva por viaje, su **curva
+  individual** (ICE, *individual conditional expectation*). Sirve para ver si el efecto es el mismo
+  para todos los viajes o cambia de unos a otros, algo que la media esconde.
+
+Es lo que dibuja `plot(gbm.fit, i = ...)` en el script `Boosting.R` del laboratorio, y es la
+respuesta habitual al inconveniente de "caja negra" que las diapositivas atribuyen al *boosting*. Se
+calculó con el modelo final entrenado con todo train (`src/08e_dependencia_parcial.R`). Un detalle
+técnico: las variables que llevan la misma información se cambian juntas, para no crear viajes
+imposibles (las noches con su logaritmo y su tramo; el gasto en alojamiento con el número de
+partidas de gasto; la comunidad de destino con su provincia, la más visitada de cada comunidad).
+
+```{r val-x-pd-imp, include = FALSE}
+pd_imp <- function(vars) sum(vx$importancia$parte[vx$importancia$variable %in% vars])
+pd_g_noches <- pd_imp(c("NPERNOC", "LOG_NPERNOC", "TRAMO_NOCHES"))
+pd_g_dest   <- pd_imp(c("CCAADEST", "MISMA_CCAA", "PAISDEST", "PROVDEST", "EXTRANJERO", "FREC_PROVDEST"))
+pd_g_aloja  <- pd_imp("GASTO_ALOJA")
+```
+
+**Por qué estas tres variables.** Son las que más pesan en el modelo, agrupando las que llevan la
+misma información: las noches (`NPERNOC`, `LOG_NPERNOC` y `TRAMO_NOCHES`) suman el
+`r pct(pd_g_noches, 0)` de la ganancia del XGBoost; el destino (`CCAADEST`, `MISMA_CCAA`,
+`PAISDEST`, `PROVDEST`, `EXTRANJERO` y `FREC_PROVDEST`), el `r pct(pd_g_dest, 0)`, y el gasto en
+alojamiento, el `r pct(pd_g_aloja, 0)`. Entre las tres reúnen el
+`r pct(pd_g_noches + pd_g_dest + pd_g_aloja, 0)` de todo lo que usa el modelo. Es el mismo criterio
+que el laboratorio, que dibuja la dependencia parcial de las variables más importantes del modelo:
+con una variable que apenas usa, la curva saldría casi plana y no enseñaría nada.
+
+```{r val-x-pd-aloja, fig.cap = "Dependencia parcial del gasto en alojamiento. Cada pareja de barras es el experimento de la tabla anterior: los mismos viajes sin (gris) y con (azul) gasto en alojamiento, primero con todos los viajes y después separándolos según su duración.", fig.height = 3.2, out.width = "80%"}
+bind_rows(tibble(TRAMO_NOCHES = "Todos los viajes", no = pd_av("No"), si = pd_av("Sí")),
+          pd_at |> transmute(TRAMO_NOCHES = paste(as.character(TRAMO_NOCHES), "noches"), no, si)) |>
+  mutate(TRAMO_NOCHES = fct_inorder(TRAMO_NOCHES)) |>
+  pivot_longer(c(no, si), names_to = "aloja", values_to = "pred") |>
+  mutate(aloja = if_else(aloja == "no", "Sin gasto en alojamiento (A)", "Con gasto en alojamiento (B)")) |>
+  ggplot(aes(TRAMO_NOCHES, pred, fill = fct_inorder(aloja))) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  geom_text(aes(label = num(pred, 0)), position = position_dodge(width = 0.8), vjust = -0.3, size = 2.8) +
+  scale_fill_manual(values = c("grey70", "steelblue")) +
+  scale_y_continuous(labels = \(x) num(x, 0), expand = expansion(mult = c(0, 0.1))) +
+  labs(x = NULL, y = "Gasto previsto medio (€)", fill = NULL) +
+  theme_minimal() + theme(legend.position = "top")
+```
+
+- **Gasto en alojamiento.** *Cómo se lee:* la primera pareja de barras es la tabla anterior; las
+  demás repiten el experimento solo con los viajes de cada duración. *Qué dice:* pagar alojamiento
+  añade de media `r num(round(pd_av("Sí")) - round(pd_av("No")), 0)` € al gasto previsto, y más
+  cuanto más largo es el viaje: `r num(pd_at$diferencia[1], 0)` € en los de
+  `r as.character(pd_at$TRAMO_NOCHES[1])` noches y `r num(pd_at$diferencia[nrow(pd_at)], 0)` € en los
+  de `r as.character(pd_at$TRAMO_NOCHES[nrow(pd_at)])` noches. El modelo ha aprendido por sí solo
+  que el alojamiento se paga por noche.
+
+```{r val-x-pd-noches, fig.cap = "Dependencia parcial de las noches. Línea gruesa: gasto previsto medio de todos los viajes de train con 1, 2, ..., 45 noches. Líneas finas: el mismo experimento con tres viajes concretos, los tres en hotel (el punto marca las noches que duraron de verdad).", fig.height = 3.4, out.width = "80%"}
 pd_ice <- pd$noches$ice |>
   arrange(NPERNOC_real) |>
   mutate(viaje = fct_inorder(paste0("Viaje de ", NPERNOC_real, " noches a ", PAISDEST)))
@@ -1546,40 +1599,19 @@ ggplot() +
   theme_minimal() + theme(legend.position = "top", panel.grid.minor = element_blank())
 ```
 
-- **Noches.** El gasto previsto medio sube deprisa la primera semana (de `r num(pd_nv(1), 0)` € con
-  una noche a `r num(pd_nv(7), 0)` € con siete, unos `r num((pd_nv(7) - pd_nv(1)) / 6, 0)` € por
-  noche) y cada vez más despacio después (unos `r num((pd_nv(45) - pd_nv(30)) / 15, 0)` € por noche
-  entre los 30 y los 45 días): el modelo predice los viajes largos más baratos por noche, algo
-  razonable, porque los gastos fijos, como el transporte, se reparten entre más días. Las curvas
-  individuales enseñan lo que la media esconde: el mismo cambio de noches añade mucho más a un viaje
-  a América que a uno por España. Gracias a la restricción de monotonía, las curvas no bajan: solo
-  el `r pct(pd$noches$bajadas$viajes_con_bajada, 1)` de los viajes tiene alguna bajada, en el paso
-  de un tramo de noches al siguiente.
+- **Noches.** *Cómo se lee:* la línea gruesa une los 45 escenarios (todos los viajes con 1 noche,
+  con 2, ..., con 45); cada línea fina es el mismo experimento hecho con un solo viaje. *Qué dice:*
+  el gasto previsto medio sube deprisa la primera semana (de `r num(pd_nv(1), 0)` € con una noche a
+  `r num(pd_nv(7), 0)` € con siete, unos `r num((pd_nv(7) - pd_nv(1)) / 6, 0)` € por noche) y cada
+  vez más despacio después (unos `r num((pd_nv(45) - pd_nv(30)) / 15, 0)` € por noche entre los 30 y
+  los 45 días). El modelo predice los viajes largos más baratos por noche, algo razonable, porque los
+  gastos fijos, como el transporte, se reparten entre más días. Las líneas finas enseñan lo que la
+  media esconde: a un viaje a América, cada noche le suma mucho más que a uno por España. Y gracias a
+  la restricción de monotonía, ninguna curva baja al añadir noches, salvo en un
+  `r pct(pd$noches$bajadas$viajes_con_bajada, 1)` de los viajes y solo en el paso de un tramo de
+  noches al siguiente.
 
-```{r val-x-pd-aloja, fig.cap = "Dependencia parcial del gasto en alojamiento: gasto previsto medio de los mismos viajes sin y con gasto en alojamiento, en total y según la duración del viaje.", fig.height = 3.2, out.width = "80%"}
-bind_rows(tibble(TRAMO_NOCHES = "Todos los viajes", no = pd_av("No"), si = pd_av("Sí")),
-          pd_at |> transmute(TRAMO_NOCHES = paste(as.character(TRAMO_NOCHES), "noches"), no, si)) |>
-  mutate(TRAMO_NOCHES = fct_inorder(TRAMO_NOCHES)) |>
-  pivot_longer(c(no, si), names_to = "aloja", values_to = "pred") |>
-  mutate(aloja = if_else(aloja == "no", "Sin gasto en alojamiento", "Con gasto en alojamiento")) |>
-  ggplot(aes(TRAMO_NOCHES, pred, fill = fct_inorder(aloja))) +
-  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
-  geom_text(aes(label = num(pred, 0)), position = position_dodge(width = 0.8), vjust = -0.3, size = 2.8) +
-  scale_fill_manual(values = c("grey70", "steelblue")) +
-  scale_y_continuous(labels = \(x) num(x, 0), expand = expansion(mult = c(0, 0.1))) +
-  labs(x = NULL, y = "Gasto previsto medio (€)", fill = NULL) +
-  theme_minimal() + theme(legend.position = "top")
-```
-
-- **Gasto en alojamiento.** Con todo lo demás igual, que el viaje tenga gasto en alojamiento sube
-  la predicción media de `r num(pd_av("No"), 0)` a `r num(pd_av("Sí"), 0)` €
-  (`r num(round(pd_av("Sí")) - round(pd_av("No")), 0)` € más). La diferencia crece con la duración: de
-  `r num(pd_at$diferencia[1], 0)` € en los viajes de `r as.character(pd_at$TRAMO_NOCHES[1])` noches a
-  `r num(pd_at$diferencia[nrow(pd_at)], 0)` € en los de `r as.character(pd_at$TRAMO_NOCHES[nrow(pd_at)])`
-  noches. El
-  modelo ha aprendido por sí solo que el alojamiento se paga por noche.
-
-```{r val-x-pd-destino, fig.cap = "Dependencia parcial del destino. Barras: gasto previsto medio de los mismos viajes enviados a cada destino (izquierda, viajes por España enviados a cada comunidad; derecha, viajes al extranjero enviados a cada zona). Puntos: gasto medio real de los viajes que fueron a ese destino.", fig.width = 9, fig.height = 4.2, out.width = "100%"}
+```{r val-x-pd-destino, fig.cap = "Dependencia parcial del destino. Barras: gasto previsto medio cuando todos los viajes se envían a ese destino (izquierda, los viajes por España a cada comunidad; derecha, los viajes al extranjero a cada zona del mundo). Puntos rojos: gasto medio real de los viajes que fueron de verdad a ese destino.", fig.width = 9, fig.height = 4.2, out.width = "100%"}
 pd_barras <- function(t, titulo) {
   t |>
     mutate(valor = fct_reorder(valor, pred)) |>
@@ -1597,23 +1629,25 @@ gridExtra::grid.arrange(
   ncol = 2, widths = c(1.35, 1))
 ```
 
-- **Destino.** Enviar los mismos viajes por España a una u otra comunidad mueve su gasto previsto
-  medio entre `r num(min(pd_r$pred), 0)` € (`r pd_r$valor[which.min(pd_r$pred)]`) y
-  `r num(max(pd_r$pred), 0)` € (`r pd_r$valor[which.max(pd_r$pred)]`); en los viajes al extranjero,
-  entre `r num(min(pd_z$pred), 0)` € (`r pd_z$valor[which.min(pd_z$pred)]`) y
-  `r num(max(pd_z$pred), 0)` € (`r pd_z$valor[which.max(pd_z$pred)]`). Las barras no coinciden con el
-  gasto medio real de cada destino (los puntos), y no tienen por qué: el gasto medio real mezcla el
-  efecto del destino con el tipo de viaje que se hace a cada sitio (más o menos largo, en avión o en
-  coche, en hotel o en casa de familiares), mientras que la dependencia parcial aplica cada destino a
-  los mismos viajes y aísla el efecto del destino. En España ese efecto es pequeño: unos
-  `r num(max(pd_r$pred) - min(pd_r$pred), 0)` € entre la comunidad más cara y la más barata, cuando
-  el gasto medio real va de `r num(min(pd_r$gasto_medio_real), 0)` a
-  `r num(max(pd_r$gasto_medio_real), 0)` €. Las islas son el ejemplo más claro: Baleares y Canarias
-  tienen el gasto medio real más alto (`r num(pd_r$gasto_medio_real[pd_r$valor == "Balears, Illes"], 0)`
-  y `r num(pd_r$gasto_medio_real[pd_r$valor == "Canarias"], 0)` €), pero enviarles los mismos viajes
-  apenas cambia la predicción (`r num(pd_r$pred[pd_r$valor == "Balears, Illes"], 0)` y
+- **Destino.** *Cómo se lee:* cada barra es un escenario "todos los viajes van a este destino". Los
+  viajes por España y los del extranjero se tratan por separado, porque convertir un viaje por
+  España en uno a América obligaría a cambiar también el transporte y casi todo lo demás. El punto
+  rojo es otra cosa: lo que gastaron de verdad, de media, los viajes que fueron a ese destino.
+  *Qué dice:* en España, el destino en sí cambia poco la predicción: unos
+  `r num(max(pd_r$pred) - min(pd_r$pred), 0)` € entre la comunidad más cara
+  (`r pd_r$valor[which.max(pd_r$pred)]`, `r num(max(pd_r$pred), 0)` €) y la más barata
+  (`r pd_r$valor[which.min(pd_r$pred)]`, `r num(min(pd_r$pred), 0)` €), cuando el gasto medio real
+  va de `r num(min(pd_r$gasto_medio_real), 0)` a `r num(max(pd_r$gasto_medio_real), 0)` €. Las
+  islas son el ejemplo más claro: los viajes que fueron a Baleares y a Canarias gastaron de media
+  `r num(pd_r$gasto_medio_real[pd_r$valor == "Balears, Illes"], 0)` y
+  `r num(pd_r$gasto_medio_real[pd_r$valor == "Canarias"], 0)` €, los más caros de España, pero enviar
+  allí los mismos viajes que los demás apenas cambia la predicción
+  (`r num(pd_r$pred[pd_r$valor == "Balears, Illes"], 0)` y
   `r num(pd_r$pred[pd_r$valor == "Canarias"], 0)` €). Lo que encarece esos viajes no es la comunidad
-  en sí, sino cómo son, algo que el modelo ve en otras variables, como el medio de transporte.
+  en sí, sino cómo son (por ejemplo, el transporte), algo que el modelo ve en otras variables. El
+  punto rojo mezcla "adónde" con "cómo"; la barra aísla el "adónde". En el extranjero el destino
+  pesa más: de `r num(min(pd_z$pred), 0)` € (`r pd_z$valor[which.min(pd_z$pred)]`) a
+  `r num(max(pd_z$pred), 0)` € (`r pd_z$valor[which.max(pd_z$pred)]`).
 
 Dos límites de estos gráficos: describen el modelo, no causas (dicen cuánto cambiaría la predicción,
 no cuánto gastaría el viajero), y al cambiar una variable dejan igual otras que en la realidad
@@ -1698,6 +1732,114 @@ Del baseline al XGBoost, el RMSE baja un
 que dominan los viajes caros, y el MAPE, que dominan los baratos, indica que la mejora no se ha
 conseguido a costa de un tipo de viaje: el modelo final predice mejor en todo el rango, como ya
 mostraban las tablas por tramos.
+
+```{r cmp-kpis-fig, fig.cap = "KPIs del laboratorio de los tres modelos, un panel por medida, cada uno con su escala. Barras: validación cruzada, que es lo que cuenta. Círculos blancos: los mismos KPIs calculados en train.", fig.width = 9, fig.height = 3.3, out.width = "100%"}
+kp_lab <- c(rmse = "RMSE (€)", mae = "MAE (€)", mape = "MAPE (%)", mpe = "MPE (%)", r2 = "R²")
+kp <- imap(list(Baseline = val_m$baseline, `RF ajustado` = val_m$rf, XGBoost = val_m$xgb), \(m, n)
+  bind_rows(tibble(modelo = n, donde = "cv", kpi = names(v_k(m)), valor = unname(v_k(m))),
+            tibble(modelo = n, donde = "train", kpi = names(v_k(m, "train")), valor = unname(v_k(m, "train"))))) |>
+  list_rbind() |>
+  filter(kpi %in% names(kp_lab)) |>
+  mutate(kpi = factor(kp_lab[kpi], levels = kp_lab), modelo = fct_inorder(modelo),
+         etiqueta = case_when(kpi == "R²" ~ num(valor, 3), kpi %in% c("MAPE (%)", "MPE (%)") ~ num(valor, 1),
+                              TRUE ~ num(valor, 0)))
+ggplot(kp, aes(modelo, valor)) +
+  geom_hline(yintercept = 0, colour = "grey60") +
+  geom_col(data = filter(kp, donde == "cv"), aes(fill = modelo), width = 0.65, show.legend = FALSE) +
+  geom_point(data = filter(kp, donde == "train"), shape = 21, fill = "white", colour = "grey25", size = 2.2) +
+  geom_text(data = filter(kp, donde == "cv"), aes(label = etiqueta, vjust = if_else(valor < 0, 1.4, -0.4)),
+            size = 2.6) +
+  facet_wrap(~ kpi, scales = "free_y", nrow = 1) +
+  scale_fill_manual(values = c("grey70", "#8fb3d9", "steelblue")) +
+  scale_y_continuous(expand = expansion(mult = c(0.12, 0.15))) +
+  labs(x = NULL, y = NULL) +
+  theme_minimal(base_size = 10) +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1), panel.grid.minor = element_blank())
+```
+
+El gráfico resume la tabla, un KPI en cada panel. En todos, el orden de los modelos es el mismo: las
+medidas de error bajan de izquierda a derecha (el MPE, negativo, se acerca a cero) y el R² sube. Los
+círculos blancos, los KPIs en train, recuerdan por qué no se usan para comparar: en train los tres
+modelos parecen mucho mejores de lo que son, y el orden incluso cambia (en el MAE y el MAPE de
+train, el bosque ajustado, que con hojas de un solo viaje memoriza más, queda por delante del
+XGBoost).
+
+```{r cmp-boot-setup, include = FALSE}
+# Distribución del RMSE de cada modelo: bootstrap de los viajes de train con sus
+# predicciones de validación cruzada. Se sortean grupos de duplicados (grupo_dup) con
+# reemplazo, como en los folds, y en cada muestra se recalcula el RMSE de los tres.
+bt_g <- readRDS(here("data", "processed", "05_datos.rds")) |> filter(set == "train") |> select(ID, grupo_dup)
+bt_d <- tibble(ID = val_m$xgb$oof$ID, real = val_m$xgb$oof$real) |>
+  mutate(baseline = val_m$baseline$oof$pred[match(ID, val_m$baseline$oof$ID)],
+         rf = val_m$rf$oof$pred[match(ID, val_m$rf$oof$ID)],
+         xgb = val_m$xgb$oof$pred) |>
+  left_join(bt_g, by = "ID")
+bt_e2 <- (bt_d$real - as.matrix(bt_d[c("baseline", "rf", "xgb")]))^2
+bt_grupos <- split(seq_len(nrow(bt_d)), bt_d$grupo_dup)
+set.seed(SEMILLA)
+bt <- t(replicate(2000, {
+  i <- unlist(bt_grupos[sample.int(length(bt_grupos), replace = TRUE)], use.names = FALSE)
+  sqrt(colMeans(bt_e2[i, , drop = FALSE]))
+}))
+bt_mod <- c(baseline = "Baseline", rf = "RF ajustado", xgb = "XGBoost")
+bt_res <- tibble(modelo = factor(bt_mod, bt_mod),
+                 rmse = c(v_r(val_m$baseline, "cv"), v_r(val_m$rf, "cv"), v_r(val_m$xgb, "cv")),
+                 lo = apply(bt, 2, quantile, 0.025), hi = apply(bt, 2, quantile, 0.975), sd = apply(bt, 2, sd))
+bt_dif <- cbind(`RF ajustado − baseline` = bt[, "rf"] - bt[, "baseline"],
+                `XGBoost − RF ajustado`  = bt[, "xgb"] - bt[, "rf"])
+bt_gana <- colMeans(bt_dif < 0)
+bt_dif_ic <- apply(bt_dif, 2, quantile, c(0.025, 0.975))
+```
+
+**¿Es fiable la diferencia entre modelos? La distribución del RMSE.** Cada RMSE de la tabla es un
+solo número, calculado con unos viajes concretos: con otros 6.034 viajes del mismo tipo saldría algo
+distinto. Para ver cuánto podría variar se usa el *bootstrap*: se sortean 2.000 muestras de viajes
+con reemplazo, del mismo tamaño que train (por grupos de duplicados, como los *folds*), y en cada
+una se vuelve a calcular el RMSE de cada modelo con sus predicciones de validación cruzada. El
+resultado es la **distribución del RMSE** de cada modelo y, como los tres se evalúan en las mismas
+muestras, también la de la **diferencia** entre dos modelos.
+
+```{r cmp-boot, fig.cap = "Distribución del RMSE en 2.000 muestras bootstrap de los viajes de train. Izquierda: RMSE de cada modelo (el punto es el RMSE con los datos reales; la línea, el intervalo que contiene el 95 % de las muestras). Derecha: diferencia de RMSE entre dos modelos en las mismas muestras; a la izquierda de la línea discontinua, el segundo modelo de la etiqueta es peor y el primero, mejor.", fig.width = 9, fig.height = 3.2, out.width = "100%"}
+bt_p1 <- as_tibble(bt) |>
+  pivot_longer(everything(), names_to = "modelo", values_to = "rmse") |>
+  mutate(modelo = factor(bt_mod[modelo], bt_mod)) |>
+  ggplot(aes(rmse, modelo)) +
+  geom_violin(aes(fill = modelo), colour = NA, alpha = 0.7, show.legend = FALSE) +
+  geom_linerange(data = bt_res, aes(xmin = lo, xmax = hi), linewidth = 0.6) +
+  geom_point(data = bt_res, size = 2) +
+  geom_text(data = bt_res, aes(label = num(rmse, 1)), vjust = -1.3, size = 2.8) +
+  scale_fill_manual(values = c("grey70", "#8fb3d9", "steelblue")) +
+  labs(x = "RMSE (€)", y = NULL, title = "RMSE de cada modelo") +
+  theme_minimal(base_size = 10) + theme(panel.grid.minor = element_blank())
+bt_p2 <- as_tibble(bt_dif) |>
+  pivot_longer(everything(), names_to = "comparacion", values_to = "dif") |>
+  mutate(comparacion = factor(comparacion, colnames(bt_dif),
+                              paste0(colnames(bt_dif), "\n(mejora en el ", pct(bt_gana, 0), " de las muestras)"))) |>
+  ggplot(aes(dif, comparacion)) +
+  geom_violin(fill = "steelblue", colour = NA, alpha = 0.7) +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey40") +
+  labs(x = "Diferencia de RMSE (€)", y = NULL, title = "Diferencia entre dos modelos") +
+  theme_minimal(base_size = 10) + theme(panel.grid.minor = element_blank())
+gridExtra::grid.arrange(bt_p1, bt_p2, ncol = 2, widths = c(1, 1.15))
+```
+
+- **Cuánto varía el RMSE de un modelo.** Con 6.034 viajes, el RMSE del XGBoost se mueve entre
+  `r num(bt_res$lo[3], 0)` y `r num(bt_res$hi[3], 0)` € según la muestra (desviación típica de
+  `r num(bt_res$sd[3], 1)` €; la del bosque ajustado es de `r num(bt_res$sd[2], 1)` € y la del
+  baseline, de `r num(bt_res$sd[1], 1)` €). La variación sale sobre todo de cuántos viajes caros
+  entren en cada muestra.
+- **Cuánto varía la diferencia entre dos modelos.** Menos que cada RMSE por separado (la diferencia
+  entre el XGBoost y el bosque tiene una desviación típica de `r num(sd(bt_dif[, 2]), 1)` €), porque
+  una muestra con más viajes caros sube el RMSE de todos los modelos a la vez. En las mismas
+  muestras, el bosque ajustado mejora
+  al baseline en el `r pct(bt_gana[[1]], 0)` de ellas (entre `r num(-bt_dif_ic[2, 1], 0)` y
+  `r num(-bt_dif_ic[1, 1], 0)` € menos) y el XGBoost mejora al bosque en el `r pct(bt_gana[[2]], 0)`
+  (entre `r num(-bt_dif_ic[2, 2], 0)` y `r num(-bt_dif_ic[1, 2], 0)` € menos). Las mejoras no son
+  suerte de la muestra: es lo mismo que mostraba el gráfico por *folds*, ahora con 2.000 muestras en
+  lugar de 5.
+- **Con menos viajes, mucho más ruido.** Estas muestras tienen el tamaño de train. Con las de la
+  mitad pública de Kaggle, unos 750 viajes, la variación es mucho mayor, como se ve en el apartado
+  siguiente.
 
 ### Lo que dijo Kaggle
 
