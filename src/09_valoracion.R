@@ -19,6 +19,9 @@
 #      informe a partir de las predicciones fuera de fold que se guardan.)
 #   4. Qué variables usa: importancia por impureza (bosques) o por ganancia
 #      (XGBoost).
+# Se guardan también las predicciones en train y fuera de fold, con las que el
+# informe calcula los KPIs del laboratorio (kpis(), en train y en CV) y el gráfico
+# de gasto real frente a predicho.
 #
 # Modelos: el baseline (random forest por defecto, datos de 03 como en
 # 07_baseline.R), el random forest ajustado y el XGBoost Tweedie con su
@@ -77,6 +80,9 @@ valorar <- function(nombre, cv, train, pred_in, rmse_oob = NA_real_, importancia
     peores = oof |> slice_max(abs(error), n = 5) |>
       select(real, pred, error, NPERNOC, MIEMV, PAISDEST, ALOJAPRIN, PAQUETE),
     oof = oof |> select(ID, real, pred),
+    # Predicciones del modelo entrenado con todo train sobre esos mismos viajes, para
+    # comparar los KPIs del laboratorio en train y en validación cruzada (informe)
+    train = tibble(ID = train$ID, real = train$GASTOFI_TOTAL, pred = pred_in),
     importancia = importancia |>
       arrange(desc(importancia)) |>
       mutate(puesto = row_number(), parte = importancia / sum(importancia),

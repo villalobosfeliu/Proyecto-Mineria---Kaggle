@@ -9,6 +9,7 @@
 # Contenido:
 #   - SEMILLA, HILOS          parámetros comunes para que todo sea reproducible
 #   - rmse()                  la métrica de la competición
+#   - kpis()                  ME, RMSE, MAE, MPE, MAPE y R² (accuracy() del laboratorio)
 #   - predictores()           columnas que pueden usarse como predictores
 #   - preparar_minimo()       tratamiento mínimo de NA para modelos que no los admiten
 #   - leer_folds()            folds fijos de validación cruzada (06_validacion.R)
@@ -34,6 +35,20 @@ HILOS <- 4
 
 # Métrica de la competición -----------------------------------------------------
 rmse <- function(real, pred) sqrt(mean((real - pred)^2))
+
+# KPIs de regresión del laboratorio ------------------------------------------------
+# Misma definición que la función accuracy() del script RF.R de la asignatura:
+# error medio (ME, el sesgo), RMSE, error absoluto medio (MAE), error porcentual
+# medio (MPE) y absoluto (MAPE), y R². Los porcentajes se calculan sobre el gasto
+# real de cada viaje, así que los dominan los viajes baratos (50 € de error son un
+# 300 % en un viaje de 15 €); el RMSE, en cambio, lo dominan los caros. Por eso se
+# leen juntos y no sustituyen al RMSE, que es la métrica de la competición.
+kpis <- function(real, pred, tol = sqrt(.Machine$double.eps)) {
+  err  <- real - pred
+  perr <- 100 * err / pmax(real, tol)
+  c(me = mean(err), rmse = sqrt(mean(err^2)), mae = mean(abs(err)), mpe = mean(perr),
+    mape = mean(abs(perr)), r2 = 1 - sum(err^2) / sum((real - mean(real))^2))
+}
 
 # Columnas que NUNCA son predictores ----------------------------------------------
 # set, ID y grupo_dup son identificadores; GASTOFI_TOTAL es el objetivo.
@@ -142,7 +157,9 @@ matriz_xgb <- function(datos) {
 #   aleatorización reajustadas con la restricción puesta (hojas sin mínimo, 60 %
 #   de las variables por árbol; -> 157,5) y corrección del sesgo ("calibracion":
 #   gasto medio / predicción media, estimado con las predicciones fuera de fold;
-#   sin ella predice 7,7 € por debajo): 156,8 en CV.
+#   sin ella predice 7,7 € por debajo): 156,8 en CV. Del material de clase se
+#   probaron además gamma, lambda y alpha (etapa 4a'': -0,1 €, no se adopta) y la
+#   plantilla robusta log(1 + gasto) + pseudo-Huber (4c: 173-189 €, peor).
 # - XGB_CUADRATICO: optimiza la métrica tal cual y no tiene sesgo (166,9 en CV).
 #   En la pública de Kaggle, la Tweedie final saca 190,8 € (la mejor del equipo) y el
 #   random forest 199,7 €; con ~755 viajes, diferencias así caben en el ruido.
@@ -154,24 +171,29 @@ XGB_CUADRATICO <- list(objective = "reg:squarederror", eta = 0.02,
                        max_depth = 4, min_child_weight = 1, subsample = 0.8,
                        colsample_bytree = 0.6, tree_method = "hist", nrounds = 3800)
 
+# Entrena el XGBoost de una configuración con todos los viajes de `entreno`
+xgb_entrenar <- function(config, entreno) {
+  params <- config[!names(config) %in% c("nrounds", "calibracion", "monotonas")]
+  X <- matriz_xgb(entreno)
+  # Restricción de monotonía: la predicción no puede bajar al aumentar estas variables
+  if (length(config$monotonas)) {
+    params$monotone_constraints <- as.integer(colnames(X) %in% config$monotonas)
+  }
+  set.seed(SEMILLA)  # subsample y colsample usan el generador aleatorio de R
+  xgboost::xgb.train(
+    params = c(params, nthread = HILOS),
+    data = xgboost::xgb.DMatrix(X, label = entreno$GASTOFI_TOTAL),
+    nrounds = config$nrounds, verbose = 0
+  )
+}
+# Predicción (en euros, con la corrección del sesgo si la configuración la tiene)
+xgb_predecir <- function(m, config, nuevos) {
+  pred <- pmax(predict(m, xgboost::xgb.DMatrix(matriz_xgb(nuevos))), 0)  # nunca gasto negativo
+  pred * (config$calibracion %||% 1)
+}
 # Devuelve una función(entreno, nuevos) para evaluar_cv() con la configuración dada
 xgb_modelo <- function(config) {
-  function(entreno, nuevos) {
-    params <- config[!names(config) %in% c("nrounds", "calibracion", "monotonas")]
-    X <- matriz_xgb(entreno)
-    # Restricción de monotonía: la predicción no puede bajar al aumentar estas variables
-    if (length(config$monotonas)) {
-      params$monotone_constraints <- as.integer(colnames(X) %in% config$monotonas)
-    }
-    set.seed(SEMILLA)  # subsample y colsample usan el generador aleatorio de R
-    m <- xgboost::xgb.train(
-      params = c(params, nthread = HILOS),
-      data = xgboost::xgb.DMatrix(X, label = entreno$GASTOFI_TOTAL),
-      nrounds = config$nrounds, verbose = 0
-    )
-    pred <- pmax(predict(m, xgboost::xgb.DMatrix(matriz_xgb(nuevos))), 0)  # nunca gasto negativo
-    pred * (config$calibracion %||% 1)
-  }
+  function(entreno, nuevos) xgb_predecir(xgb_entrenar(config, entreno), config, nuevos)
 }
 xgb_ajustado   <- xgb_modelo(XGB_TWEEDIE)
 xgb_cuadratico <- xgb_modelo(XGB_CUADRATICO)
