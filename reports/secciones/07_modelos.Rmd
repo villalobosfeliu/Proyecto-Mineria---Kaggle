@@ -16,7 +16,8 @@ Esta sección aplica el material de las clases de modelos, en especial el de mé
 toman los KPIs de regresión y el gráfico de gasto real frente a predicho (en la batería de
 valoración), la regularización y la plantilla "robusta" del XGBoost (que se prueban con nuestros
 datos y no mejoran el modelo, y se explica por qué), la comparación del error en train y en test
-para diagnosticar el sobreajuste y los gráficos de dependencia parcial para interpretar el modelo.
+para diagnosticar el sobreajuste, los gráficos de dependencia parcial para interpretar el modelo y el
+SuperLearner, que combina modelos de familias distintas.
 
 ## Estrategia de validación
 
@@ -1707,10 +1708,8 @@ variables nuevas bajan otros `r num(v_r(val_m$baseline, "cv") - v_r(val_m$rf, "c
 XGBoost, otros `r num(v_r(val_m$rf, "cv") - v_r(val_m$xgb, "cv"), 0)` €, con la Tweedie monótona y corregida
 como mejor versión. El gráfico por *folds* muestra que no es un efecto de un *fold* concreto: aunque
 el RMSE de un mismo modelo varía entre 30 y 55 € de un *fold* a otro, el orden de los modelos se repite en casi
-todos, y los tres XGBoost mejoran al bosque ajustado en los cinco. Combinar el mejor XGBoost con el
-bosque mediante una media ponderada no compensa: el mejor peso (`r pct(cmp_mix$peso_xgb, 0)` de
-XGBoost) mejora `r num(xg_tw$cv_final$rmse - cmp_mix$rmse_cv, 1)` € al XGBoost sin corregir, por
-debajo del margen de 1 €.
+todos, y los tres XGBoost mejoran al bosque ajustado en los cinco. Qué se gana combinando
+modelos se estudia en el apartado siguiente, el del SuperLearner.
 
 Con los KPIs del laboratorio, en validación cruzada, el orden es el mismo en todas las medidas:
 
@@ -1840,6 +1839,321 @@ gridExtra::grid.arrange(bt_p1, bt_p2, ncol = 2, widths = c(1, 1.15))
 - **Con menos viajes, mucho más ruido.** Estas muestras tienen el tamaño de train. Con las de la
   mitad pública de Kaggle, unos 750 viajes, la variación es mucho mayor, como se ve en el apartado
   siguiente.
+
+### SuperLearner: combinar modelos que fallan distinto
+
+```{r sl-setup, include = FALSE}
+sl_r   <- readRDS(here("data", "processed", "10_resultados.rds"))
+sl_o   <- sl_r$oof
+sl_mod <- c(xgb = "XGBoost Tweedie (final)", xgb_cuadratico = "XGBoost error cuadrático",
+            rf = "Random forest ajustado", glm = "GLM penalizado (log)", gam = "GAM Tweedie",
+            svr = "SVR (kernel gaussiano)", knn = "kNN")
+sl_fam <- c(xgb = "Boosting de árboles", xgb_cuadratico = "Boosting de árboles", rf = "Bagging de árboles",
+            glm = "Lineal", gam = "Aditivo suave", svr = "Kernel", knn = "Vecinos")
+sl_Z   <- as.matrix(sl_o[names(sl_mod)])
+sl_y   <- sl_o$real
+sl_f   <- sl_o$fold
+sl_W   <- sl_r$pesos_fold[["Todos los modelos"]]
+sl_pred <- numeric(length(sl_y))   # predicción fuera de fold de la combinación (pesos de los otros 4 folds)
+for (k in 1:5) sl_pred[sl_f == k] <- sl_Z[sl_f == k, colnames(sl_W)] %*% sl_W[k, ]
+sl_w   <- sl_r$pesos[["Todos los modelos"]]
+sl_mx  <- sl_r$mezclas
+sl_d   <- sl_r$diagnostico |> mutate(nombre = sl_mod[modelo], familia = sl_fam[modelo], peso = sl_w[modelo])
+sl_v   <- function(m, campo = "rmse_cv") sl_d[[campo]][sl_d$modelo == m]
+sl_rx  <- rmse(sl_y, sl_Z[, "xgb"])
+sl_rs  <- rmse(sl_y, sl_pred)
+sl_pf  <- sl_r$por_fold[["Todos los modelos"]]
+sl_pfx <- sl_r$por_fold_xgb
+sl_arb <- sl_mx |> filter(str_starts(mezcla, "Árboles"))
+sl_cor_arb <- c(sl_v("xgb_cuadratico", "cor_error_xgb"), sl_v("rf", "cor_error_xgb"))
+sl_aj  <- sl_r$ajuste
+# Bootstrap emparejado por grupos de duplicados: RMSE de la combinación menos el del XGBoost
+sl_gr  <- split(seq_along(sl_y), bt_g$grupo_dup[match(sl_o$ID, bt_g$ID)])
+set.seed(SEMILLA)
+sl_bt  <- replicate(2000, {
+  i <- unlist(sl_gr[sample.int(length(sl_gr), replace = TRUE)], use.names = FALSE)
+  rmse(sl_y[i], sl_pred[i]) - rmse(sl_y[i], sl_Z[i, "xgb"])
+})
+sl_tr  <- tibble(real = sl_y, sl = sl_pred, xgb = sl_Z[, "xgb"]) |>
+  mutate(tramo = cut(real, quantile(real, c(0, .25, .5, .75, .95, 1)), include.lowest = TRUE,
+                     labels = c("25 % más baratos", "25-50 %", "50-75 %", "75-95 %", "5 % más caros"))) |>
+  group_by(tramo) |>
+  summarise(viajes = n(), sl = rmse(real, sl), xgb = rmse(real, xgb)) |>
+  mutate(cambio = sl / xgb - 1)
+sl_t   <- function(t, campo) sl_tr[[campo]][sl_tr$tramo == t]
+sl_k   <- list(xgb = kpis(sl_y, sl_Z[, "xgb"]), sl = kpis(sl_y, sl_pred))
+sl_corto <- c(xgb = "XGBoost", xgb_cuadratico = "XGBoost cuadrático", rf = "random forest", glm = "GLM", gam = "GAM", svr = "SVR", knn = "kNN")
+sl_cap <- function(s) paste0(toupper(substr(s, 1, 1)), substring(s, 2))
+sl_lista <- function(x) if (length(x) <= 1) x else paste(paste(head(x, -1), collapse = ", "), "y", tail(x, 1))
+sl_resto <- sort(sl_w[names(sl_w) != "xgb" & sl_w >= 0.005], decreasing = TRUE)   # pesos del resto
+sl_cero  <- names(sl_w)[sl_w < 0.005]                                              # sin peso
+sl_n     <- sum(sl_w >= 0.005)                                                     # modelos que entran
+```
+
+Hasta aquí cada modelo se ha valorado por separado, y el mejor es el XGBoost. La última idea de la
+clase de métodos de *ensemble* es combinar varios modelos en uno: el **SuperLearner** (script
+`SuperLearners.R` del laboratorio). Este apartado explica cómo se aplicó
+(`src/10_superlearner.R`), qué se decidió en cada paso y por qué.
+
+**La condición para que una combinación funcione.** El SuperLearner predice con una media ponderada
+de las predicciones de varios modelos. Una media así solo mejora al mejor de ellos si los modelos
+**se equivocan en viajes distintos**: donde uno se pasa y otro se queda corto, la media se acerca al
+valor real; donde todos fallan a la vez y en el mismo sentido, la media falla igual. Con los modelos
+de árboles que ya teníamos no se cumple: el error del XGBoost cuadrático y el del bosque tienen una
+correlación de `r num(sl_cor_arb[1], 2)` y `r num(sl_cor_arb[2], 2)` con el del XGBoost final (1
+sería fallar exactamente igual). Combinarlos con el procedimiento de este apartado da
+`r num(sl_arb$rmse_cv, 2)` €, `r num(sl_arb$mejora, 1)` € mejor que el XGBoost solo y en
+`r sl_arb$folds_mejora` de los cinco *folds*: por debajo del margen de 1 €. Es lo que el laboratorio
+llama la regla de oro del SuperLearner: **buscar diversidad**, mezclar familias de modelos que
+funcionan de forma distinta.
+
+**Decisión 1: qué modelos entran.** Se añadieron cuatro modelos de familias que no son de árboles,
+elegidos de la lista que propone el laboratorio:
+
+```{r sl-biblioteca}
+tibble(
+  Modelo = sl_mod,
+  Familia = sl_fam,
+  `Cómo predice` = c(
+    "Suma muchos árboles pequeños, cada uno corrigiendo a los anteriores, en escala multiplicativa",
+    "Lo mismo, pero sumando euros",
+    "Media de 500 árboles grandes, cada uno con una muestra distinta",
+    "Una sola ecuación: gasto = exp(suma de un efecto por variable), con penalización",
+    "Suma de curvas suaves (noches, personas, edad) y un efecto por categoría",
+    "Por parecido con todos los viajes de entrenamiento, con una función suave",
+    "Media del gasto de los viajes más parecidos"),
+  `Por qué` = c(
+    "El mejor modelo individual",
+    "Otra pérdida",
+    "Otra forma de combinar árboles",
+    "Global y suave: lo opuesto a un árbol (SL.glmnet en el laboratorio)",
+    "Relaciones curvas sin escalones; hace el papel del MARS del laboratorio (SL.earth)",
+    "Otra geometría del problema (SL.ksvm en el laboratorio)",
+    "El método local más simple")
+) |>
+  kable(caption = "Modelos que se combinan en el SuperLearner", align = "llll")
+```
+
+Quedan fuera las redes neuronales, por indicación del profesor, y el `gbm` del laboratorio, que es
+otro *boosting* de árboles y aportaría poco que no aporte ya el XGBoost. El paquete `SuperLearner`
+del laboratorio no está instalado y su validación cruzada repartiría los viajes al azar, sin
+respetar los grupos de duplicados; por eso el algoritmo se programó directamente, con los mismos
+*folds* que todo el proyecto. Es el mismo método: el paquete hace exactamente estos pasos.
+
+**Decisión 2: con qué variables y en qué escala.**
+
+- **Los modelos de árboles y el GLM usan todas las variables.** El GLM es un *Elastic Net*, una
+  regresión con una penalización que encoge hacia cero los coeficientes de las variables poco
+  útiles (mezcla de Lasso y Ridge, a partes iguales). Con ella, 90 variables y sus categorías no son
+  un problema. La intensidad de la penalización se elige con una validación cruzada interna, también
+  por grupos de duplicados.
+- **El GAM, el SVR y el kNN usan un conjunto reducido.** Los métodos basados en distancias, como
+  el SVR y el kNN, tratan todas las variables por igual: con 90, las irrelevantes pesarían tanto como
+  las noches. Y el GAM no puede estimar el efecto de una categoría con muy pocos viajes. Por eso usan
+  las principales del XGBoost por ganancia: las noches (en logaritmo), las personas, la edad, el
+  destino, si el destino es la comunidad de residencia, el gasto en alojamiento, el tipo de
+  alojamiento, el transporte, el motivo, el tipo de viaje, el paquete y los ingresos; el SVR y el
+  kNN, además, la reserva del alojamiento y el vuelo de bajo coste. Dos ajustes: el destino se resume en una sola variable (la comunidad si el viaje es
+  por España; la zona del mundo si es al extranjero), para no repetir la misma información en varias
+  columnas; y las categorías con menos de 30 viajes se agrupan en "Otros", porque si no un *fold*
+  podría no tener ningún viaje de una categoría que después tiene que predecir.
+- **La escala.** El gasto es muy asimétrico, así que, como con el XGBoost, los modelos trabajan en
+  escala multiplicativa: el GLM con enlace logarítmico (familia de Poisson) y el GAM con la Tweedie,
+  que predicen directamente la media del gasto; el SVR con el logaritmo del gasto, corrigiendo al
+  deshacerlo el sesgo de la escala logarítmica con el cociente entre el gasto medio y la predicción
+  media (la misma corrección que la Tweedie). El kNN promedia euros directamente.
+
+**Decisión 3: los hiperparámetros de los modelos nuevos.** Cada uno tiene uno o dos, y se eligieron
+con los mismos *folds*. En el GLM, la penalización, con la validación cruzada interna. En el SVR, el
+coste, que fija cuánto se castiga equivocarse frente a tener una función suave; y en el kNN, el
+número de vecinos que se promedian:
+
+```{r sl-ajuste}
+sl_aj |>
+  mutate(Modelo = if_else(modelo == "svr", "SVR", "kNN"),
+         Parámetro = if_else(parametro == "coste", "Coste", "Vecinos (k)"),
+         Valor = num(valor, 0), `RMSE CV (€)` = num(rmse_cv, 2)) |>
+  group_by(Modelo) |>
+  mutate(Elegido = if_else(rmse_cv == min(rmse_cv), "sí", "")) |>
+  ungroup() |>
+  select(Modelo, Parámetro, Valor, `RMSE CV (€)`, Elegido) |>
+  kable(caption = "Ajuste del SVR y del kNN por validación cruzada", align = "llrrc")
+```
+
+No se ajustaron más. En una combinación lo que importa de un modelo es que aporte algo distinto, no
+que sea muy bueno por separado, y cada ajuste adicional es otra ocasión de adaptarse al azar de los
+*folds*. En el GAM, la flexibilidad de las curvas la estima el propio método (por máxima
+verosimilitud restringida)`r if (length(sl_r$conv_gam) && all(sl_r$conv_gam)) ", y el ajuste convergió en los cinco *folds*" else ""`.
+
+**Los modelos por separado.** Antes de combinarlos conviene saber cuánto acierta cada uno y en qué
+se parece su error al del XGBoost:
+
+```{r sl-diagnostico}
+sl_d |>
+  transmute(Modelo = nombre, Familia = familia, `RMSE CV (€)` = num(rmse_cv, 2),
+            `Error medio (€)` = num(sesgo, 1), `RMSE en el 5 % más caro (€)` = num(rmse_caros, 0),
+            `RMSE en el resto (€)` = num(rmse_resto, 0),
+            `Correlación de su error con el del XGBoost` = if_else(modelo == "xgb", "—", num(cor_error_xgb, 2))) |>
+  kable(caption = "Cada modelo por separado, en validación cruzada", align = "llrrrrr")
+```
+
+```{r sl-diversidad, fig.cap = "Precisión frente a diversidad. Eje horizontal: correlación entre el error de cada modelo y el del XGBoost (más a la izquierda, se equivoca en viajes más distintos). Eje vertical: su RMSE de validación cruzada (más abajo, más preciso). En azul, los modelos que reciben peso en la combinación.", fig.height = 3.6, out.width = "80%"}
+sl_d |>
+  filter(modelo != "xgb") |>
+  mutate(en_mezcla = if_else(peso > 0.01, "Recibe peso en la combinación", "Peso 0"),
+         # posición de cada etiqueta, para que no se solapen
+         hj = case_when(modelo == "glm" ~ 1.08, modelo == "xgb_cuadratico" ~ 0.85, TRUE ~ 0.5),
+         vj = case_when(modelo == "glm" ~ 0.5, modelo == "svr" ~ 1.9, TRUE ~ -1)) |>
+  ggplot(aes(cor_error_xgb, rmse_cv, colour = en_mezcla)) +
+  geom_hline(yintercept = sl_v("xgb"), linetype = "dashed", colour = "grey50") +
+  annotate("text", x = 0.64, y = sl_v("xgb"), label = "XGBoost final", vjust = -0.6, hjust = 0, size = 3,
+           colour = "grey40") +
+  geom_point(size = 3) +
+  geom_text(aes(label = nombre, hjust = hj, vjust = vj), size = 3, show.legend = FALSE) +
+  scale_colour_manual(values = c("Recibe peso en la combinación" = "steelblue", "Peso 0" = "grey60")) +
+  scale_x_continuous(limits = c(0.62, 0.92)) +
+  scale_y_continuous(expand = expansion(mult = c(0.1, 0.12))) +
+  labs(x = "Correlación de su error con el del XGBoost", y = "RMSE CV (€)", colour = NULL) +
+  theme_minimal() + theme(legend.position = "top", panel.grid.minor = element_blank())
+```
+
+Ninguno de los modelos nuevos se acerca al XGBoost por separado: el mejor, el SVR, queda en
+`r num(sl_v("svr"), 1)` €, `r num(sl_v("svr") - sl_v("xgb"), 0)` € por encima. Pero el GLM, el GAM y
+el SVR se equivocan de forma más distinta (correlación de entre
+`r num(min(sl_v("glm", "cor_error_xgb"), sl_v("gam", "cor_error_xgb"), sl_v("svr", "cor_error_xgb")), 2)` y
+`r num(max(sl_v("glm", "cor_error_xgb"), sl_v("gam", "cor_error_xgb"), sl_v("svr", "cor_error_xgb")), 2)`)
+que el bosque o el XGBoost cuadrático. El kNN es el más distinto de todos
+(`r num(sl_v("knn", "cor_error_xgb"), 2)`), pero tan impreciso (`r num(sl_v("knn"), 0)` €) que no
+puede compensar. El gráfico resume la búsqueda: un buen candidato está abajo a la izquierda, preciso
+y distinto a la vez.
+
+**Decisión 4: cómo se combinan.** La combinación (el "nivel 2" del SuperLearner) es una media
+ponderada, con pesos **no negativos que suman 1**. Se calculan buscando los pesos que minimizan el
+error cuadrático de las predicciones fuera de *fold* de los modelos (mínimos cuadrados no negativos,
+NNLS, el método por defecto del paquete `SuperLearner`). Las dos condiciones tienen su motivo:
+
+- **No negativos**, porque un peso negativo significaría restar un modelo, algo que se ajusta al
+  ruido de los datos y no tiene interpretación.
+- **Que sumen 1**, para que la combinación sea una media: no puede inflar ni encoger todas las
+  predicciones a la vez, solo repartir el peso entre los modelos.
+
+Se usan las predicciones **fuera de *fold***, nunca las de los viajes con los que se entrenó cada
+modelo: los pesos tienen que reflejar cómo predice cada uno viajes nuevos. Y para valorar la
+combinación sin trampa la validación cruzada es **anidada**: los pesos que se aplican a los viajes
+de un *fold* se calculan solo con los otros cuatro. Si se calcularan con todos y se evaluaran en
+esos mismos viajes, la combinación partiría con ventaja.
+
+**Resultado.**
+
+```{r sl-mezclas}
+sl_mx |>
+  transmute(Combinación = mezcla, `RMSE CV anidado (€)` = num(rmse_cv, 2),
+            `Mejora sobre el XGBoost (€)` = num(mejora, 2), `Folds en que mejora` = folds_mejora) |>
+  add_row(Combinación = "XGBoost final solo", `RMSE CV anidado (€)` = num(sl_rx, 2),
+          `Mejora sobre el XGBoost (€)` = "—", `Folds en que mejora` = NA, .before = 1) |>
+  kable(caption = "El SuperLearner frente al XGBoost final, en validación cruzada anidada", align = "lrrr")
+```
+
+```{r sl-pesos, fig.cap = "Pesos de cada modelo en la combinación: los calculados con cada grupo de cuatro folds (los que se usan para evaluar el fold restante) y los calculados con todos los viajes (los del envío). Solo aparecen los modelos con algún peso.", fig.height = 3, out.width = "90%"}
+sl_pesos_l <- as_tibble(sl_W) |>
+  mutate(grupo = paste("Sin el fold", 1:5)) |>
+  bind_rows(as_tibble(as.list(sl_w)) |> mutate(grupo = "Todos los viajes (envío)")) |>
+  pivot_longer(-grupo, names_to = "modelo", values_to = "peso") |>
+  group_by(modelo) |> filter(max(peso) > 0.005) |> ungroup() |>
+  mutate(modelo = factor(sl_mod[modelo], sl_mod), grupo = fct_rev(fct_inorder(grupo)))
+ggplot(sl_pesos_l, aes(peso, grupo, fill = modelo)) +
+  geom_col(width = 0.7, colour = "white", linewidth = 0.4) +
+  geom_text(aes(label = if_else(peso >= 0.05, pct(peso, 0), "")), position = position_stack(vjust = 0.5),
+            size = 2.7, colour = "white") +
+  scale_x_continuous(labels = \(x) pct(x, 0), expand = expansion(mult = c(0, 0.03))) +
+  scale_fill_manual(values = setNames(c("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#008300", "#e87ba4", "grey60"),
+                                      sl_mod)) +
+  guides(fill = guide_legend(nrow = 2)) +
+  labs(x = "Peso en la combinación", y = NULL, fill = NULL) +
+  theme_minimal() + theme(legend.position = "top", panel.grid = element_blank())
+```
+
+La combinación con todos los modelos baja el RMSE de `r num(sl_rx, 2)` a **`r num(sl_rs, 2)` €**
+(`r num(sl_rx - sl_rs, 1)` € menos) y mejora en `r sum(sl_pf < sl_pfx)` de los cinco *folds*. El
+XGBoost se queda con algo más de la mitad del peso (`r pct(sl_w[["xgb"]], 0)`), y el resto se
+reparte entre `r sl_lista(paste0("el ", sl_corto[names(sl_resto)], " (", pct(sl_resto, 0), ")"))`.
+`r if (length(sl_cero)) paste0(sl_cap(sl_lista(paste("el", sl_corto[sl_cero]))), if (length(sl_cero) == 1) " no recibe" else " no reciben", " peso: lo que podían aportar ya lo aportan los demás.") else ""`
+Los pesos apenas cambian de un grupo de *folds* a otro, buena señal de que no son fruto del azar de
+unos viajes concretos.
+
+```{r sl-robustez, fig.cap = "¿Es una mejora de verdad? Izquierda: RMSE de cada fold con el XGBoost solo y con la combinación. Derecha: diferencia de RMSE entre la combinación y el XGBoost en 2.000 muestras bootstrap de los viajes; a la izquierda del cero, gana la combinación.", fig.width = 9, fig.height = 3, out.width = "100%"}
+sl_p1 <- tibble(fold = factor(1:5), XGBoost = sl_pfx, SuperLearner = sl_pf) |>
+  ggplot(aes(y = fold)) +
+  geom_segment(aes(x = XGBoost, xend = SuperLearner, yend = fold), colour = "grey70",
+               arrow = arrow(length = unit(1.5, "mm"))) +
+  geom_point(aes(x = XGBoost, colour = "XGBoost final"), size = 2.5) +
+  geom_point(aes(x = SuperLearner, colour = "SuperLearner"), size = 2.5) +
+  scale_colour_manual(values = c("XGBoost final" = "grey50", "SuperLearner" = "steelblue")) +
+  labs(x = "RMSE (€)", y = "Fold", colour = NULL, title = "Fold a fold") +
+  theme_minimal(base_size = 10) + theme(legend.position = "top", panel.grid.minor = element_blank())
+sl_p2 <- ggplot(tibble(dif = sl_bt), aes(dif)) +
+  geom_histogram(bins = 40, fill = "steelblue", colour = "white") +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey30") +
+  labs(x = "RMSE SuperLearner − RMSE XGBoost (€)", y = "Muestras",
+       title = paste0("Gana en el ", pct(mean(sl_bt < 0), 0), " de las muestras")) +
+  theme_minimal(base_size = 10) + theme(panel.grid.minor = element_blank())
+gridExtra::grid.arrange(sl_p1, sl_p2, ncol = 2)
+```
+
+La mejora es pequeña pero consistente. Fold a fold, la combinación gana en los cinco, por entre
+`r num(min(sl_pfx - sl_pf), 1)` y `r num(max(sl_pfx - sl_pf), 1)` €. Y con el mismo *bootstrap* del
+apartado anterior, gana en el `r pct(mean(sl_bt < 0), 0)` de las muestras, por
+`r num(-mean(sl_bt), 1)` € de media (el 95 % de las diferencias queda entre
+`r num(quantile(sl_bt, 0.025), 1)` y `r num(quantile(sl_bt, 0.975), 1)` €). Es una señal más débil
+que la del XGBoost frente al bosque, que ganaba en todas, como corresponde a una mejora mucho más
+pequeña.
+
+```{r sl-tramos, fig.cap = "Cambio del RMSE de la combinación respecto al XGBoost en cada tramo de gasto real (negativo: la combinación es mejor). Etiquetas: RMSE del XGBoost y de la combinación, en euros.", fig.height = 3, out.width = "80%"}
+ggplot(sl_tr, aes(tramo, cambio, fill = cambio < 0)) +
+  geom_col(width = 0.6, show.legend = FALSE) +
+  geom_hline(yintercept = 0, colour = "grey40") +
+  geom_text(aes(label = paste0(num(xgb, 0), " → ", num(sl, 0), " €"),
+                vjust = if_else(cambio < 0, 1.4, -0.5)), size = 2.8) +
+  scale_fill_manual(values = c("TRUE" = "steelblue", "FALSE" = "grey60")) +
+  scale_y_continuous(labels = \(x) pct(x, 0), expand = expansion(mult = 0.25)) +
+  labs(x = "Tramo de gasto real", y = "Cambio del RMSE") +
+  theme_minimal() + theme(panel.grid.minor = element_blank())
+```
+
+**Dónde gana y por qué.** La mejora está en los viajes de gasto medio y alto: en el tramo del 75 al
+95 % el RMSE baja de `r num(sl_t("75-95 %", "xgb"), 0)` a `r num(sl_t("75-95 %", "sl"), 0)` €, y en
+el del 50 al 75 %, de `r num(sl_t("50-75 %", "xgb"), 0)` a `r num(sl_t("50-75 %", "sl"), 0)` €. En el
+5 % más caro queda prácticamente igual (`r num(sl_t("5 % más caros", "xgb"), 0)` frente a
+`r num(sl_t("5 % más caros", "sl"), 0)` €): el límite de esos viajes no lo mueve ningún modelo, como
+ya se vio. La explicación está en cómo predice cada familia. Los árboles dan predicciones a
+escalones: dos viajes que caen en la misma hoja reciben el mismo valor aunque uno dure algo más o
+vayan más personas. El GLM y el SVR dan predicciones suaves, que cambian poco a poco con cada
+variable. En los viajes de gasto medio y alto, donde hay menos viajes por hoja y los escalones son
+más gruesos, esa suavidad corrige parte del redondeo de los árboles.
+
+Los KPIs del laboratorio cuentan lo mismo. El MAE baja de `r num(sl_k$xgb[["mae"]], 1)` a
+`r num(sl_k$sl[["mae"]], 1)` € y el R² sube de `r num(sl_k$xgb[["r2"]], 3)` a
+`r num(sl_k$sl[["r2"]], 3)`, sin sesgo (`r num(sl_k$sl[["me"]], 1)` €). El MAPE, en cambio, apenas
+se mueve (de `r num(sl_k$xgb[["mape"]], 1)` a `r num(sl_k$sl[["mape"]], 1)` %): lo dominan los
+viajes baratos, y en ellos la combinación no mejora (en el cuarto más barato, el RMSE pasa de
+`r num(sl_t("25 % más baratos", "xgb"), 1)` a `r num(sl_t("25 % más baratos", "sl"), 1)` €).
+
+**Decisión 5: se adopta.** Con la regla del proyecto (mejorar más de 1 € y en al menos cuatro de
+los cinco *folds*), `r if (isTRUE(sl_r$adoptado)) "la combinación se adopta" else "la combinación no se adopta"`:
+pasa a ser el **mejor modelo por validación cruzada**, con `r num(sl_rs, 1)` € frente a los
+`r num(sl_rx, 1)` € del XGBoost. Para el envío, los pesos se calculan con todos los viajes (la
+última barra del gráfico de pesos) y cada modelo se entrena con todo train. Tiene tres costes que
+conviene tener presentes:
+
+- **La mejora es modesta.** Unos `r num(sl_rx - sl_rs, 0)` € de validación cruzada no se verán en
+  la clasificación pública de Kaggle, cuyo ruido entre dos modelos es de unos diez euros (apartado
+  siguiente).
+- **Es más complejo.** Hay que entrenar y mantener `r sl_n` modelos en lugar de uno. Los que tienen
+  peso cero se podrían quitar sin cambiar nada; se mantienen en el script para documentar que se
+  probaron.
+- **Es menos interpretable.** Una media de `r sl_n` modelos no tiene una dependencia parcial única. Por
+  eso la interpretación del modelo (importancia, dependencia parcial) sigue haciéndose con el
+  XGBoost, que aporta algo más de la mitad del peso y es el mejor modelo individual.
 
 ### Lo que dijo Kaggle
 
@@ -1978,12 +2292,13 @@ cuáles.
 **Qué implica para la elección del modelo final.** La regla del proyecto sigue valiendo, y este
 episodio la refuerza: se decide con la validación cruzada, una medida con 6.034 viajes, ocho veces
 mayor que la mitad pública. La clasificación final, además, se calcula con la otra mitad del test,
-que tendrá su propio azar. Por ese criterio, el mejor candidato es el XGBoost Tweedie monótono y corregido
-(`r num(v_r(val_m$xgb, "cv"), 1)` € en validación cruzada). Su nota pública, la mejor del equipo,
-es coherente con esa elección, pero no la confirma: con el ruido medido arriba, tampoco la habría
-cambiado si hubiera salido peor. Como Kaggle permite elegir dos envíos
-para la clasificación final, tiene sentido que el segundo sea de otra familia de modelos, para no
-depender de uno solo. La elección se cierra en el último apartado.
+que tendrá su propio azar. Por ese criterio, el mejor candidato es el SuperLearner
+(`r num(sl_rs, 1)` € en validación cruzada), seguido del XGBoost Tweedie monótono y corregido
+(`r num(sl_rx, 1)` €), que es además el mejor modelo individual y el que aporta más peso a la
+combinación. La nota pública del XGBoost, la mejor del equipo, es coherente con esa elección, pero
+no la confirma: con el ruido medido arriba, tampoco la habría cambiado si hubiera salido peor. Como
+Kaggle permite elegir dos envíos para la clasificación final, tiene sentido no depender de un solo
+modelo. La elección se cierra en el último apartado.
 
 La lección de método es que **una sola nota pública con 750 viajes es una medida muy ruidosa**, y
 reaccionar a ella cuesta envíos y lleva a conclusiones que el siguiente envío desmiente. Sirve para
