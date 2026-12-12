@@ -44,7 +44,7 @@
 # Paquetes: caret no estaba en renv.lock. Quien lo ejecute por primera vez:
 #   install.packages("caret"); renv::snapshot()   y subir renv.lock.
 #
-# Tiempo de ejecución: ~2 horas con 4 hilos (fase 1 ~35 min, fase 2 ~80 min).
+# Tiempo de ejecución: ~1 h 15 min con 4 hilos (fase 1 ~30 min, fase 2 ~45 min).
 # ==============================================================================
 
 source(here::here("src", "00_funciones.R"))
@@ -167,14 +167,27 @@ train_ctrl <- trainControl(
 #     se pasan fijos, así que se lanza un train() por cada uno de los 2 mejores
 #     "escenarios" (max.depth x muestreo) de la fase 1. En la rejilla de caret se
 #     añade splitrule = "extratrees" (parte de la parametrización agresiva).
+#     - Escenarios: el mejor de cada tipo de muestreo (los 2 mejores). No se
+#       eligen simplemente las 2 primeras filas porque max.depth = 20 y "sin
+#       límite" dan árboles casi idénticos con estos datos (1ª ejecución): el
+#       segundo escenario repetía el primero.
+#     - mtry: el mejor de la fase 1 y sus vecinos en la rejilla; min.node.size:
+#       1, 5 y 10. En la 1ª ejecución las 15 mejores filas tenían todas mtry = 30,
+#       así que tomar "los distintos del top" dejaba un solo valor de mtry.
 top <- resultados_oob |> slice_head(n = 15)
 escenarios <- resultados_oob |>
-  distinct(max.depth, muestreo) |>
-  slice_head(n = 2)
+  group_by(muestreo) |>
+  slice_min(oob_error, n = 1, with_ties = FALSE) |>
+  ungroup() |>
+  arrange(oob_error) |>
+  slice_head(n = 2) |>
+  select(max.depth, muestreo)
+valores_mtry <- sort(unique(param_grid$mtry))
+pos_mejor    <- match(mejor_oob$mtry, valores_mtry)
 grid_caret <- expand_grid(
-  mtry          = unique(top$mtry)[1:min(3, n_distinct(top$mtry))],
+  mtry          = valores_mtry[max(1, pos_mejor - 1):min(length(valores_mtry), pos_mejor + 1)],
   splitrule     = c("variance", "extratrees"),
-  min.node.size = unique(top$min.node.size)[1:min(2, n_distinct(top$min.node.size))]
+  min.node.size = c(1, 5, 10)
 ) |> as.data.frame()
 escenarios
 grid_caret
