@@ -149,11 +149,11 @@ La pregunta inversa también hay que responderla. El *random forest* calcula cu�
 variable (la reducción de error que consiguen los cortes que hace con ella), y el diagrama de
 Pareto muestra que esa importancia está muy concentrada:
 
-```{r features-pareto, fig.cap = "Diagrama de Pareto de la importancia de las variables en el random forest ajustado (25 primeras de 98). Barras: parte de la importancia total de cada variable; línea: importancia acumulada. En naranja, las variables creadas en este apartado.", fig.height = 4.5, out.width = "100%"}
+```{r features-pareto, fig.cap = paste0("Diagrama de Pareto de la importancia de las variables en el random forest ajustado (25 primeras de ", nrow(emb_imp), "). Barras: parte de la importancia total de cada variable; línea: importancia acumulada. En naranja, las variables creadas en el proyecto: las de este apartado y la distancia en km, añadida al final."), fig.height = 4.5, out.width = "100%"}
 emb_imp |>
   slice_head(n = 25) |>
   mutate(variable = fct_inorder(variable),
-         tipo = if_else(nueva, "Creada (sección 6)", "Original")) |>
+         tipo = if_else(nueva, "Creada en el proyecto", "Original")) |>
   ggplot(aes(variable)) +
   geom_col(aes(y = parte, fill = tipo)) +
   geom_line(aes(y = acumulada, group = 1), colour = "grey30") +
@@ -161,7 +161,7 @@ emb_imp |>
   geom_hline(yintercept = 0.8, linetype = "dashed", colour = "red") +
   geom_vline(xintercept = emb_n80 + 0.5, linetype = "dotted", colour = "red") +
   scale_y_continuous(labels = \(x) pct(x, 0), breaks = seq(0, 1, 0.2)) +
-  scale_fill_manual(values = c("Original" = "steelblue", "Creada (sección 6)" = "darkorange")) +
+  scale_fill_manual(values = c("Original" = "steelblue", "Creada en el proyecto" = "darkorange")) +
   labs(x = NULL, y = "Importancia (individual y acumulada)", fill = NULL) +
   theme_minimal() +
   theme(axis.text.x = element_text(angle = 60, hjust = 1, size = 7), legend.position = "top")
@@ -189,8 +189,8 @@ emb_t |>
 
 Ninguna versión reducida mejora el modelo completo, y la curva es clara: cuantas menos variables,
 peor, desde `r num(emb_mejor_sub$rmse_cv, 1)` € con `r emb_mejor_sub$variables` variables hasta
-`r num(max(emb_t$rmse_cv), 1)` € con 10. Es decir: **las 10 variables que reúnen el 80 % de la
-importancia no bastan**, y quedarse con ellas cuesta `r num(emb_t$diferencia[emb_t$variables == 10], 0)` €.
+`r num(max(emb_t$rmse_cv), 1)` € con 10. Es decir: **las 10 variables más importantes no bastan**,
+aunque reúnan la mayor parte de la importancia, y quedarse con ellas cuesta `r num(emb_t$diferencia[emb_t$variables == 10], 0)` €.
 Las variables "poco importantes" aportan poco cada una, pero no nada, y el bosque no se ve
 perjudicado por llevarlas: las ignora cuando no sirven. Es la confirmación empírica del criterio
 acordado con el profesor, mantener todos los predictores y dejar que el modelo decida, y coincide
@@ -208,5 +208,13 @@ por reducción de impureza favorece a las variables con muchos valores posibles 
 factores con muchos niveles, como `PROVDEST`), porque ofrecen más cortes candidatos. Por eso el
 diagrama sirve para describir el modelo, y la decisión de qué variables incluir se tomó con
 validación cruzada.
+
+**Una variable más, añadida al final del proyecto.** Al revisar el preprocesado con el modelo
+final (sección 7, apartado "El preprocesado, revisado con el XGBoost") se añadió la **distancia en
+km** entre la residencia y el destino (`DIST_KM`, `src/05c_distancia.R`). No pasó por la selección
+de este apartado, que se hizo con el *random forest*, sino por la del XGBoost, y con tres semillas
+para no confundir el efecto con el ruido. Por eso aparece en el diagrama de Pareto, que es la
+importancia del bosque ajustado con todas las variables que usan los modelos finales, y en el puesto
+`r emb_pos("DIST_KM")`: resume en un número el destino y lo lejos que queda de casa.
 
 <!-- Pendiente: RMSE público del envío con variables nuevas (ver submissions/registro.md). -->

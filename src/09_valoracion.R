@@ -40,7 +40,8 @@ tr05 <- d05 |> filter(set == "train")
 tr03 <- d03 |> filter(set == "train")
 stopifnot(identical(tr05$GASTOFI_TOTAL, tr03$GASTOFI_TOTAL))
 y <- tr05$GASTOFI_TOTAL
-nuevas <- readRDS(here("data", "processed", "05_resultados.rds"))$vars_finales
+# Variables creadas: las de 05_features.R y la distancia (05c_distancia.R)
+nuevas <- c(readRDS(here("data", "processed", "05_resultados.rds"))$vars_finales, "DIST_KM")
 
 estadisticas <- function(x) {
   tibble(min = min(x), Q1 = unname(quantile(x, .25)), mediana = median(x), media = mean(x),

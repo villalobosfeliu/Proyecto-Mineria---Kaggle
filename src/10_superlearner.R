@@ -4,7 +4,7 @@
 #
 # Entrada: data/processed/05_datos.rds, folds.rds, 08x_resultados.rds
 # Salida:  data/processed/10_resultados.rds
-#          submissions/AAAA-MM-DD_superlearner.csv (solo si se adopta)
+#          submissions/AAAA-MM-DD_superlearner.csv (aunque no se adopte: candidato a envío final)
 #
 # Idea (clase de métodos de ensemble; script SuperLearners.R del laboratorio): una
 # media de modelos solo mejora al mejor de ellos si se equivocan en viajes
@@ -46,9 +46,10 @@ fold_de <- leer_folds()
 # predecir). El GLM penalizado usa todas las variables: la penalización se ocupa.
 vars_cat <- c("DESTINO", "GASTO_ALOJA", "ALOJAPRIN", "TRANSPRIN", "MOTIV", "TIPOVIAJ", "PAQUETE",
               "INGR_HOG", "MISMA_CCAA", "RESERV_ALOJA", "LOW_COST", "EXTRANJERO")
-vars_num <- c("LOG_NPERNOC", "MIEMV", "EDAD")
+vars_num <- c("LOG_NPERNOC", "MIEMV", "EDAD", "LOG_DIST")  # LOG_DIST: log(1 + distancia en km), de 05c
 dc <- d |>
-  mutate(DESTINO = if_else(PAISDEST == "España", as.character(CCAADEST), as.character(PAISDEST))) |>
+  mutate(DESTINO = if_else(PAISDEST == "España", as.character(CCAADEST), as.character(PAISDEST)),
+         LOG_DIST = log1p(DIST_KM)) |>
   select(set, ID, grupo_dup, GASTOFI_TOTAL, all_of(vars_num), all_of(vars_cat))
 for (v in vars_cat) {
   x <- as.character(dc[[v]])
@@ -103,6 +104,7 @@ glm_penalizado <- function(entreno, nuevos) {
 # 2b. GAM Tweedie: curva suave de las noches (distinta en España y en el extranjero),
 # de las personas y de la edad, y un efecto por categoría para el resto
 formula_gam <- GASTOFI_TOTAL ~ s(LOG_NPERNOC, by = EXTRANJERO, k = 8) + s(MIEMV, k = 5) + s(EDAD, k = 6) +
+  s(LOG_DIST, k = 8) +
   DESTINO + GASTO_ALOJA + ALOJAPRIN + TRANSPRIN + MOTIV + TIPOVIAJ + PAQUETE + INGR_HOG + MISMA_CCAA
 conv_gam <- logical(0)  # si el ajuste convergió, fold a fold
 gam_tweedie <- function(entreno, nuevos) {
@@ -199,20 +201,19 @@ adoptado <- (rmse(y, Z[, "xgb"]) - sl$rmse) > 1 && sum(sl$por_fold < por_fold_xg
 cat("SuperLearner con todos los modelos:", round(sl$rmse, 2), "frente a", round(rmse(y, Z[, "xgb"]), 2),
     "del XGBoost; se adopta:", adoptado, "\n")
 
-# 5. Envío, solo si se adopta ---------------------------------------------------------------
-if (adoptado) {
-  leer <- function(f) {
-    s <- read_csv(here("submissions", f), show_col_types = FALSE)
-    s$GASTOFI_TOTAL[match(te$ID, s$ID)]
-  }
-  P_test <- cbind(xgb = leer("2026-11-21_xgb_tweedie_final.csv"),
-                  xgb_cuadratico = leer("2026-11-20_xgb_cuadratico_ajustado.csv"),
-                  rf = leer("2026-11-10_rf_ajustado_features.csv"),
-                  glm = glm_penalizado(tr, te), gam = gam_tweedie(trc, tec),
-                  svr = svr_log(trc, tec, svr_coste), knn = knn_reg(trc, tec, knn_k))
-  stopifnot(!anyNA(P_test))
-  escribir_submission(te$ID, pmax(as.numeric(P_test %*% sl$pesos[colnames(P_test)]), 0), "superlearner")
-}
+# 5. Envío ------------------------------------------------------------------------------
+# Se genera aunque no se adopte: el modelo final es el que decide la regla, pero Kaggle
+# deja elegir dos envíos para la clasificación final, y el SuperLearner es la mejor
+# alternativa por validación cruzada.
+# Los dos XGBoost, tal como los entrena y predice 08_modelo_xgb.R; el bosque, ahora
+de_08 <- function(f) f$test$pred[match(te$ID, f$test$ID)]
+P_test <- cbind(xgb = de_08(xg$finales$final),
+                xgb_cuadratico = de_08(xg$finales$cuadratico),
+                rf = rf_ajustado(tr, te),
+                glm = glm_penalizado(tr, te), gam = gam_tweedie(trc, tec),
+                svr = svr_log(trc, tec, svr_coste), knn = knn_reg(trc, tec, knn_k))
+stopifnot(!anyNA(P_test))
+escribir_submission(te$ID, pmax(as.numeric(P_test %*% sl$pesos[colnames(P_test)]), 0), "superlearner")
 
 saveRDS(list(diagnostico = diagnostico, cor_errores = cor_errores, mezclas = tabla_mezclas,
              pesos = map(res_mezclas, "pesos"), pesos_fold = map(res_mezclas, "pesos_fold"),
