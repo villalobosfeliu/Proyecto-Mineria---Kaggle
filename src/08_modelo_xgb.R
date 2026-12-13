@@ -2,10 +2,10 @@
 # 08_modelo_xgb.R - Gradient boosting (XGBoost) ajustado por validación cruzada
 # Proyecto: ETR Travel Spending Prediction (Grupo 4)
 #
-# Entrada: data/processed/05_datos.rds, data/processed/folds.rds
+# Entrada: data/processed/05_datos.rds (con la distancia de 05c_distancia.R), folds.rds
 # Salida:  data/processed/08x_resultados.rds
-#          submissions/AAAA-MM-DD_xgb_tweedie_final.csv (modelo final), _xgb.csv (Tweedie sin
-#          restricción, el que se envió) y _xgb_cuadratico_ajustado.csv
+#          submissions/AAAA-MM-DD_xgb_tweedie_final.csv (modelo final) y
+#          _xgb_cuadratico_ajustado.csv
 #
 # Por qué boosting después del random forest: el bosque promedia árboles
 # independientes (bagging) y su predicción tiende a la media de los viajes
@@ -47,7 +47,7 @@ stopifnot(!anyNA(fold))
 ncol(X)  # columnas tras pasar los factores a indicadores 0/1 (one-hot)
 
 MAX_RONDAS <- 4000
-rondas_eval <- seq(100, MAX_RONDAS, 100)
+rondas_eval <- seq(100, 2 * MAX_RONDAS, 100)  # cada CV evalúa hasta su max_rondas (8.000 con eta 0,01)
 
 # Cada combinación tarda unos 3 minutos, así que su resultado se guarda en
 # data/processed/cache_xgb/ (no se sube a GitHub): si el script se interrumpe,
@@ -189,8 +189,8 @@ ajustar <- function(nombre_obj, extra = list(), con_eta = TRUE) {
   # 4. Tasa de aprendizaje -------------------------------------------------------------
   # Con eta más bajo cada árbol corrige menos y hacen falta más rondas; suele
   # mejorar algo a cambio de tiempo. Se acepta solo si la mejora supera 1 €.
-  # (En el reajuste con la restricción no se repite: con ninguna de las dos
-  # pérdidas mejoró y duplica el tiempo.)
+  # (En el reajuste con la restricción no se repite: con la Tweedie no mejoró, ni
+  # con 8.000 rondas, y duplica el tiempo. Con error cuadrático sí mejora.)
   cv_eta02 <- cv_azar[[which(rejilla_azar$colsample_bytree == azar$colsample_bytree &
                                rejilla_azar$subsample == azar$subsample)]]
   tabla_eta <- fila(cv_eta02, eta = 0.02)
@@ -421,10 +421,14 @@ entrenar_final <- function(params, rondas, sufijos, factores = 1) {
   imp <- xgb.importance(model = m) |> as_tibble() |>
     mutate(variable = map_chr(Feature, \(f) vars[startsWith(f, vars)][which.max(nchar(vars[startsWith(f, vars)]))])) |>
     group_by(variable) |> summarise(ganancia = sum(Gain)) |> arrange(desc(ganancia))
-  list(pred_test = summary(pred), media_test = mean(pred), importancia = imp)
+  # Predicciones de test tal como se escriben en el envío (para 10_superlearner.R)
+  list(pred_test = summary(pred), media_test = mean(pred), importancia = imp,
+       test = tibble(ID = d$ID[!train], pred = pred * factores[1]))
 }
 finales <- list(
-  tweedie    = entrenar_final(ajustes$tweedie$params, ajustes$tweedie$rondas, "xgb"),  # el que se envió
+  # La Tweedie sin restricción (la que se envió el 20/11) ya no se escribe: con los
+  # datos actuales (con la distancia) no sería el mismo fichero
+  tweedie    = entrenar_final(ajustes$tweedie$params, ajustes$tweedie$rondas, character(0)),
   final      = entrenar_final(params_final, rondas_final, "xgb_tweedie_final", factor_cal),
   cuadratico = entrenar_final(ajustes$cuadratico$params, ajustes$cuadratico$rondas, "xgb_cuadratico_ajustado")
 )
@@ -436,7 +440,7 @@ map(finales, "media_test"); mean(y)
 # corregida), en oof$pred_calibrado, calibracion y finales$final.
 quitar_oof <- function(a) { a$cv_final <- a$cv_final[c("rmse", "rmse_sd", "por_fold", "curva")]; a }
 saveRDS(
-  list(objetivos = tabla_objetivos, mejor_obj = mejor_obj,
+  list(objetivos = tabla_objetivos, mejor_obj = mejor_obj, base = base,
        rejilla_arbol = ajustes$tweedie$rejilla_arbol, rejilla_azar = ajustes$tweedie$rejilla_azar,
        eta = ajustes$tweedie$eta, params = ajustes$tweedie$params, rondas = ajustes$tweedie$rondas,
        curva_final = ajustes$tweedie$cv_final$curva,

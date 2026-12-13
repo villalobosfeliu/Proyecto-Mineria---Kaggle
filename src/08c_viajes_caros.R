@@ -20,9 +20,11 @@
 #         "coste esperado" del viaje.
 #      c) Restricción de monotonía: a igualdad del resto, más noches (o más
 #         personas) no pueden dar menos gasto.
-#   3. Robustez: la mejora de la monotonía, repetida con otras tres semillas.
+#   3. Robustez: la mejora de la monotonía, repetida con otras tres semillas, con
+#      la Tweedie ajustada (árboles de profundidad 3) y con la configuración final
+#      (reajustada con la restricción puesta: árboles de profundidad 6).
 #
-# Tiempo de ejecución: unos 40 minutos.
+# Tiempo de ejecución: unos 30 minutos.
 # ==============================================================================
 
 source(here::here("src", "00_funciones.R"))
@@ -112,8 +114,9 @@ offsets <- list(
 monot <- list(noches = c("NPERNOC", "LOG_NPERNOC"),
               noches_personas = c("NPERNOC", "LOG_NPERNOC", "MIEMV", "MIEMV_15MAS", "MIEMV_15MENOS"))
 
-rondas <- seq(200, 2500, 100)
-correr <- function(nombre, tarifa = FALSE, offset = NULL, monotonia = NULL, semilla = SEMILLA) {
+rondas <- seq(200, 4000, 100)   # hasta 4.000, como en 08_modelo_xgb.R
+correr <- function(nombre, tarifa = FALSE, offset = NULL, monotonia = NULL, semilla = SEMILLA,
+                   p_base = params) {
   pred <- matrix(NA_real_, length(y), length(rondas))
   for (k in 1:5) {
     en <- fold != k
@@ -123,7 +126,7 @@ correr <- function(nombre, tarifa = FALSE, offset = NULL, monotonia = NULL, semi
     of <- if (is.null(offset)) NULL else offsets[[offset]]
     dtrain <- xgb.DMatrix(Xtr, label = y[en], base_margin = if (is.null(of)) NULL else of(dtr, dtr))
     dval   <- xgb.DMatrix(Xva, base_margin = if (is.null(of)) NULL else of(dva, dtr))
-    p <- params
+    p <- p_base
     if (!is.null(monotonia)) p$monotone_constraints <- as.integer(colnames(Xtr) %in% monot[[monotonia]])
     set.seed(semilla)
     m <- xgb.train(params = c(p, nthread = HILOS), data = dtrain, nrounds = max(rondas), verbose = 0)
@@ -153,21 +156,31 @@ intentos <- list(
 intentos |> select(-por_fold)
 
 # 3. Robustez: ¿se repite la mejora de la monotonía con otras semillas? ----------------------
-semillas <- expand_grid(semilla = c(11, 22, 33), monotonia = c(FALSE, TRUE)) |>
-  pmap(\(semilla, monotonia) correr(if (monotonia) "Monotonía en noches" else "Referencia (Tweedie ajustada)",
-                                    monotonia = if (monotonia) "noches" else NULL, semilla = semilla)) |>
-  list_rbind()
-robustez <- semillas |>
-  select(intento, semilla, rmse_cv, rmse_caros, rmse_resto, por_fold) |>
-  mutate(version = if_else(str_starts(intento, "Monot"), "mono", "ref")) |>
-  select(-intento) |>
-  pivot_wider(names_from = version, values_from = c(rmse_cv, rmse_caros, rmse_resto, por_fold)) |>
-  transmute(semilla, rmse_ref = rmse_cv_ref, rmse_mono = rmse_cv_mono,
-            mejora = rmse_cv_ref - rmse_cv_mono, mejora_caros = rmse_caros_ref - rmse_caros_mono,
-            cambio_resto = rmse_resto_mono - rmse_resto_ref,
-            folds_mejora = map2_int(por_fold_ref, por_fold_mono, \(a, b) sum(b < a)))
+# Misma configuración con y sin la restricción en las noches, para cada semilla
+con_y_sin <- function(semillas, p_base) {
+  expand_grid(semilla = semillas, monotonia = c(FALSE, TRUE)) |>
+    pmap(\(semilla, monotonia) correr(if (monotonia) "Con restricción" else "Sin restricción",
+                                      monotonia = if (monotonia) "noches" else NULL,
+                                      semilla = semilla, p_base = p_base)) |>
+    list_rbind() |>
+    select(intento, semilla, rmse_cv, rmse_caros, rmse_resto, por_fold) |>
+    mutate(version = if_else(intento == "Con restricción", "mono", "ref")) |>
+    select(-intento) |>
+    pivot_wider(names_from = version, values_from = c(rmse_cv, rmse_caros, rmse_resto, por_fold)) |>
+    transmute(semilla, rmse_ref = rmse_cv_ref, rmse_mono = rmse_cv_mono,
+              mejora = rmse_cv_ref - rmse_cv_mono, mejora_caros = rmse_caros_ref - rmse_caros_mono,
+              cambio_resto = rmse_resto_mono - rmse_resto_ref,
+              folds_mejora = map2_int(por_fold_ref, por_fold_mono, \(a, b) sum(b < a)))
+}
+# a) Con la Tweedie ajustada (la referencia de los intentos), con otras tres semillas
+robustez <- con_y_sin(c(11, 22, 33), params)
 robustez
+# b) Con la configuración final, reajustada con la restricción puesta (árboles más
+#    profundos): ¿le sigue haciendo falta la restricción? Con la semilla de siempre y otras tres.
+p_final <- readRDS(here("data", "processed", "08x_resultados.rds"))$reajuste$params
+robustez_final <- con_y_sin(c(SEMILLA, 11, 22, 33), p_final)
+robustez_final
 
 saveRDS(list(perfil = perfil, explicacion = explicacion, categorias = categorias,
-             intentos = intentos, robustez = robustez),
+             intentos = intentos, robustez = robustez, robustez_final = robustez_final),
         here("data", "processed", "08c_resultados.rds"))

@@ -54,6 +54,11 @@ kpis <- function(real, pred, tol = sqrt(.Machine$double.eps)) {
 # set, ID y grupo_dup son identificadores; GASTOFI_TOTAL es el objetivo.
 NO_PREDICTORES <- c("set", "ID", "GASTOFI_TOTAL", "grupo_dup")
 
+# Variables que solo se conocen después del viaje (lo señaló el profesor): fuera del
+# modelo final y de los envíos finales (14_sin_satisfaccion.R). GRADO_SATISF_APLICA
+# solo marca en qué viajes se pregunta la satisfacción (depende del motivo del viaje).
+VARS_POST_VIAJE <- c("GRADO_SATISF", "GRADO_SATISF_APLICA")
+
 predictores <- function(datos) setdiff(names(datos), NO_PREDICTORES)
 
 # Tratamiento mínimo de valores perdidos -----------------------------------------
@@ -151,25 +156,27 @@ matriz_xgb <- function(datos) {
 }
 
 # Las dos versiones de XGBoost ajustadas por validación cruzada en 08_modelo_xgb.R:
+# Con los datos actuales, que incluyen la distancia en km (05c_distancia.R):
 # - XGB_TWEEDIE: la mejor en validación cruzada (xgb_ajustado). Pérdida Tweedie,
 #   con restricción de monotonía en las noches ("monotonas": a igualdad del resto,
-#   más noches no pueden dar menos gasto; 163,5 -> 159,9 en CV), complejidad y
-#   aleatorización reajustadas con la restricción puesta (hojas sin mínimo, 60 %
-#   de las variables por árbol; -> 157,5) y corrección del sesgo ("calibracion":
-#   gasto medio / predicción media, estimado con las predicciones fuera de fold;
-#   sin ella predice 7,7 € por debajo): 156,8 en CV. Del material de clase se
-#   probaron además gamma, lambda y alpha (etapa 4a'': -0,1 €, no se adopta) y la
-#   plantilla robusta log(1 + gasto) + pseudo-Huber (4c: 173-189 €, peor).
-# - XGB_CUADRATICO: optimiza la métrica tal cual y no tiene sesgo (166,9 en CV).
-#   En la pública de Kaggle, la Tweedie final saca 190,8 € (la mejor del equipo) y el
-#   random forest 199,7 €; con ~755 viajes, diferencias así caben en el ruido.
+#   más noches no pueden dar menos gasto; 158,4 -> 157,2 en CV), complejidad y
+#   aleatorización reajustadas con la restricción puesta (profundidad 6, hojas sin
+#   mínimo, 60 % de variables y de viajes por árbol; -> 155,6) y corrección del
+#   sesgo ("calibracion": gasto medio / predicción media, estimado con las
+#   predicciones fuera de fold; sin ella predice 7,4 € por debajo): 154,9 en CV.
+#   Del material de clase se probaron además gamma, lambda y alpha (etapa 4a'':
+#   -0,3 €, no se adopta) y la plantilla robusta log(1 + gasto) + pseudo-Huber
+#   (4c: 162-184 €, peor).
+# - XGB_CUADRATICO: optimiza la métrica tal cual y no tiene sesgo (161,7 en CV; con
+#   él, la tasa de aprendizaje 0,01 sí mejora más de 1 € a la de 0,02).
+# Las versiones enviadas a Kaggle antes de la distancia están en submissions/registro.md.
 XGB_TWEEDIE <- list(objective = "reg:tweedie", tweedie_variance_power = 1.2, eta = 0.02,
-                    max_depth = 6, min_child_weight = 1, subsample = 0.8,
-                    colsample_bytree = 0.6, tree_method = "hist", nrounds = 1200,
-                    monotonas = c("NPERNOC", "LOG_NPERNOC"), calibracion = 1.0153)
-XGB_CUADRATICO <- list(objective = "reg:squarederror", eta = 0.02,
-                       max_depth = 4, min_child_weight = 1, subsample = 0.8,
-                       colsample_bytree = 0.6, tree_method = "hist", nrounds = 3800)
+                    max_depth = 6, min_child_weight = 1, subsample = 0.6,
+                    colsample_bytree = 0.6, tree_method = "hist", nrounds = 1100,
+                    monotonas = c("NPERNOC", "LOG_NPERNOC"), calibracion = 1.0147)
+XGB_CUADRATICO <- list(objective = "reg:squarederror", eta = 0.01,
+                       max_depth = 4, min_child_weight = 1, subsample = 0.6,
+                       colsample_bytree = 0.3, tree_method = "hist", nrounds = 6100)
 
 # Entrena el XGBoost de una configuración con todos los viajes de `entreno`
 xgb_entrenar <- function(config, entreno) {
@@ -197,6 +204,72 @@ xgb_modelo <- function(config) {
 }
 xgb_ajustado   <- xgb_modelo(XGB_TWEEDIE)
 xgb_cuadratico <- xgb_modelo(XGB_CUADRATICO)
+
+# El modelo final que se entrega: la configuración de XGB_TWEEDIE sin las variables
+# posteriores al viaje (VARS_POST_VIAJE), con el número de árboles y la corrección del
+# sesgo elegidos sin ellas (14_sin_satisfaccion.R; quitarlas cuesta 0,6 € de media con
+# cuatro semillas). xgb_final() las quita de los datos que recibe.
+XGB_FINAL <- modifyList(XGB_TWEEDIE, list(nrounds = 1100, calibracion = 1.0153))
+xgb_final <- function(entreno, nuevos) {
+  xgb_modelo(XGB_FINAL)(entreno |> select(-any_of(VARS_POST_VIAJE)),
+                        nuevos |> select(-any_of(VARS_POST_VIAJE)))
+}
+
+# Importancia por ganancia (cuánto reduce el error cada variable) de un XGBoost,
+# agregando las columnas one-hot de cada factor en su variable original (`vars`)
+importancia_xgb <- function(m, vars) {
+  xgboost::xgb.importance(model = m) |> as_tibble() |>
+    mutate(variable = map_chr(Feature, \(f) vars[startsWith(f, vars)][which.max(nchar(vars[startsWith(f, vars)]))])) |>
+    group_by(variable) |> summarise(ganancia = sum(Gain)) |> arrange(desc(ganancia))
+}
+
+# Distancia en km entre la residencia y el destino (05c_distancia.R, 13_distancia.R) --
+# Origen: el principal centro de población de la comunidad de residencia (la
+# encuesta no da la provincia). Destino: la capital de la provincia de destino en
+# los viajes por España; en el extranjero, un punto representativo de cada zona
+# (aproximación gruesa: la zona ya la conoce el modelo por PAISDEST). Distancia de
+# círculo máximo (fórmula del haversine).
+COORD_PROVINCIAS <- tibble::tribble(
+  ~lugar, ~lat, ~lon,
+  "Álava", 42.85, -2.67, "Albacete", 38.99, -1.86, "Alicante/Alacant", 38.35, -0.48, "Almería", 36.84, -2.46,
+  "Asturias", 43.36, -5.85, "Ávila", 40.66, -4.70, "Badajoz", 38.88, -6.97, "Balears (Illes)", 39.57, 2.65,
+  "Barcelona", 41.39, 2.17, "Burgos", 42.34, -3.70, "Cáceres", 39.47, -6.37, "Cádiz", 36.53, -6.29,
+  "Cantabria", 43.46, -3.80, "Castellón/Castelló", 39.99, -0.05, "Ceuta", 35.89, -5.32, "Ciudad Real", 38.99, -3.93,
+  "Córdoba", 37.89, -4.78, "Coruña (A)", 43.36, -8.41, "Cuenca", 40.07, -2.14, "Girona", 41.98, 2.82,
+  "Granada", 37.18, -3.60, "Guadalajara", 40.63, -3.17, "Guipúzcoa", 43.32, -1.98, "Huelva", 37.26, -6.94,
+  "Huesca", 42.14, -0.41, "Jaén", 37.77, -3.79, "León", 42.60, -5.57, "Lleida", 41.62, 0.62,
+  "Lugo", 43.01, -7.56, "Madrid", 40.42, -3.70, "Málaga", 36.72, -4.42, "Melilla", 35.29, -2.94,
+  "Murcia", 37.99, -1.13, "Navarra", 42.81, -1.64, "Ourense", 42.34, -7.86, "Palencia", 42.01, -4.53,
+  "Palmas (Las)", 28.12, -15.43, "Pontevedra", 42.43, -8.64, "Rioja (La)", 42.47, -2.45, "Salamanca", 40.97, -5.66,
+  "Santa Cruz de Tenerife", 28.46, -16.25, "Segovia", 40.95, -4.12, "Sevilla", 37.39, -5.98, "Soria", 41.76, -2.47,
+  "Tarragona", 41.12, 1.25, "Teruel", 40.34, -1.11, "Toledo", 39.86, -4.02, "Valencia/València", 39.47, -0.38,
+  "Valladolid", 41.65, -4.72, "Vizcaya", 43.26, -2.93, "Zamora", 41.50, -5.75, "Zaragoza", 41.65, -0.88
+)
+COORD_RESIDENCIAS <- tibble::tribble(
+  ~lugar, ~lat, ~lon,
+  "Andalucía", 37.30, -4.90, "Aragón", 41.65, -0.88, "Asturias, Principado de", 43.36, -5.85,
+  "Balears, Illes", 39.57, 2.65, "Canarias", 28.30, -15.80, "Cantabria", 43.46, -3.80,
+  "Castilla - La Mancha", 39.50, -3.00, "Castilla y León", 41.65, -4.72, "Cataluña", 41.39, 2.17,
+  "Ceuta", 35.89, -5.32, "Comunitat Valenciana", 39.47, -0.38, "Extremadura", 39.00, -6.30,
+  "Galicia", 42.70, -8.20, "Madrid, Comunidad de", 40.42, -3.70, "Melilla", 35.29, -2.94,
+  "Murcia, Región de", 37.99, -1.13, "Navarra, Comunidad Foral de", 42.81, -1.64, "País Vasco", 43.26, -2.93,
+  "Rioja, La", 42.47, -2.45
+)
+COORD_EXTRANJERO <- tibble::tribble(
+  ~lugar, ~lat, ~lon,
+  "Resto de Europa", 48.86, 2.35, "África", 31.63, -8.00, "América", 20.00, -75.00, "Resto del mundo", 25.00, 75.00
+)
+distancia_km <- function(datos) {
+  hav <- function(lat1, lon1, lat2, lon2) {
+    a <- sin((lat2 - lat1) * pi / 360)^2 + cos(lat1 * pi / 180) * cos(lat2 * pi / 180) * sin((lon2 - lon1) * pi / 360)^2
+    2 * 6371 * asin(sqrt(a))
+  }
+  o <- COORD_RESIDENCIAS[match(as.character(datos$CCAA_RESIDENCIA), COORD_RESIDENCIAS$lugar), ]
+  esp <- datos$PAISDEST == "España"
+  p <- COORD_PROVINCIAS[match(as.character(datos$PROVDEST), COORD_PROVINCIAS$lugar), ]
+  e <- COORD_EXTRANJERO[match(as.character(datos$PAISDEST), COORD_EXTRANJERO$lugar), ]
+  hav(o$lat, o$lon, ifelse(esp, p$lat, e$lat), ifelse(esp, p$lon, e$lon))
+}
 
 # Fichero para Kaggle ------------------------------------------------------------
 # Comprueba el formato antes de escribir: una fila por cada ID de test, sin NA

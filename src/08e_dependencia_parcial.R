@@ -2,12 +2,13 @@
 # 08e_dependencia_parcial.R - Cómo usa el XGBoost final sus variables principales
 # Proyecto: ETR Travel Spending Prediction (Grupo 4)
 #
-# Entrada: data/processed/05_datos.rds
+# Entrada: data/processed/05_datos.rds, 08d_resultados.rds (los tres viajes de ejemplo);
+#          el modelo final se fija en 00_funciones.R (XGB_FINAL, de 14_sin_satisfaccion.R)
 # Salida:  data/processed/08e_resultados.rds
 #
 # Gráficos de dependencia parcial, como plot(gbm.fit, i = ...) en el script
-# Boosting.R del laboratorio. Se entrena el modelo final (XGB_TWEEDIE, el de
-# xgb_ajustado() en 00_funciones.R) con todo train y, para cada viaje, se predice
+# Boosting.R del laboratorio. Se entrena el modelo final que se entrega (XGB_FINAL:
+# XGB_TWEEDIE sin la satisfacción, 00_funciones.R) con todo train y, para cada viaje, se predice
 # su gasto cambiando SOLO una variable y dejando el resto como está:
 #   - cada viaje con cada valor de la variable da una curva individual (ICE);
 #   - la media de todos los viajes para cada valor es la dependencia parcial.
@@ -19,7 +20,9 @@
 # Las variables que llevan la misma información se cambian juntas, para no crear
 # viajes imposibles: las noches con LOG_NPERNOC y TRAMO_NOCHES; el gasto en
 # alojamiento con N_PARTIDAS_GASTO; la comunidad con la provincia (la más visitada
-# de cada comunidad), FREC_PROVDEST y MISMA_CCAA. El destino se trata por separado
+# de cada comunidad), FREC_PROVDEST y MISMA_CCAA; y, con cualquier cambio de destino,
+# la distancia en km (DIST_KM, 05c_distancia.R), que se recalcula desde la comunidad
+# de residencia de cada viaje hasta el destino nuevo. El destino se trata por separado
 # en España y en el extranjero porque cambiar un viaje de Andalucía a América
 # obligaría a cambiar también el transporte, la provincia, etc.
 #
@@ -29,10 +32,12 @@
 source(here::here("src", "00_funciones.R"))
 library(xgboost)
 
-d  <- readRDS(here("data", "processed", "05_datos.rds")) |> preparar_minimo()
+# El modelo final que se entrega: sin las variables posteriores al viaje (XGB_FINAL)
+d  <- readRDS(here("data", "processed", "05_datos.rds")) |> preparar_minimo() |>
+  select(-any_of(VARS_POST_VIAJE))
 tr <- d |> filter(set == "train")
-m  <- xgb_entrenar(XGB_TWEEDIE, tr)
-predecir <- function(df) xgb_predecir(m, XGB_TWEEDIE, df)
+m  <- xgb_entrenar(XGB_FINAL, tr)
+predecir <- function(df) xgb_predecir(m, XGB_FINAL, df)
 
 # Predicción de cada viaje de `datos` con la variable cambiada a cada valor
 curvas <- function(datos, valores, cambiar) {
@@ -52,7 +57,7 @@ noches <- list(
   parcial = bind_rows(media_por_valor(cv_noches) |> mutate(grupo = "Todos los viajes"),
                       media_por_valor(cv_noches |> filter(ID %in% caros)) |> mutate(grupo = "5 % más caros")),
   # Los mismos tres viajes que en 08d_efecto_noches.R, para poder compararlos
-  ice = cv_noches |> filter(ID %in% c("VIAJE_000722", "VIAJE_003924", "VIAJE_004633")) |>
+  ice = cv_noches |> filter(ID %in% unique(readRDS(here("data", "processed", "08d_resultados.rds"))$ice$ID)) |>
     left_join(tr |> select(ID, NPERNOC_real = NPERNOC, PAISDEST, ALOJAPRIN), by = "ID"),
   # ¿Hay algún viaje cuya predicción baje al añadir noches?
   bajadas = cv_noches |> arrange(ID, valor) |> group_by(ID) |>
@@ -88,11 +93,13 @@ prov_tipica <- esp |> count(CCAADEST, PROVDEST) |> group_by(CCAADEST) |>
 frec_prov <- d |> distinct(PROVDEST, FREC_PROVDEST)
 con_region <- function(df, r) {
   p <- as.character(prov_tipica$PROVDEST[prov_tipica$CCAADEST == r])
-  df |> mutate(CCAADEST = factor(r, levels = levels(CCAADEST)),
-               PROVDEST = factor(p, levels = levels(PROVDEST)),
-               FREC_PROVDEST = frec_prov$FREC_PROVDEST[frec_prov$PROVDEST == p][1],
-               MISMA_CCAA = factor(if_else(as.character(CCAA_RESIDENCIA) == r, "Sí", "No"),
-                                   levels = levels(MISMA_CCAA)))
+  df <- df |> mutate(CCAADEST = factor(r, levels = levels(CCAADEST)),
+                     PROVDEST = factor(p, levels = levels(PROVDEST)),
+                     FREC_PROVDEST = frec_prov$FREC_PROVDEST[frec_prov$PROVDEST == p][1],
+                     MISMA_CCAA = factor(if_else(as.character(CCAA_RESIDENCIA) == r, "Sí", "No"),
+                                         levels = levels(MISMA_CCAA)))
+  df$DIST_KM <- distancia_km(df)   # desde la residencia de cada viaje hasta el destino nuevo
+  df
 }
 regiones <- as.character(prov_tipica$CCAADEST)
 region <- media_por_valor(curvas(esp, regiones, con_region)) |>
@@ -106,12 +113,29 @@ region
 # 3b. Zona del mundo, en los viajes al extranjero
 ext <- tr |> filter(PAISDEST != "España")
 zonas <- setdiff(levels(tr$PAISDEST), c("España", "Desconocido"))
-con_zona <- function(df, z) df |> mutate(PAISDEST = factor(z, levels = levels(PAISDEST)))
+con_zona <- function(df, z) {
+  df <- df |> mutate(PAISDEST = factor(z, levels = levels(PAISDEST)))
+  df$DIST_KM <- distancia_km(df)
+  df
+}
 zona <- media_por_valor(curvas(ext, zonas, con_zona)) |>
   left_join(ext |> group_by(valor = as.character(PAISDEST)) |>
               summarise(viajes_reales = n(), gasto_medio_real = mean(GASTOFI_TOTAL)), by = "valor") |>
   arrange(desc(pred))
 zona
+
+# 3c. ¿Qué parte del efecto del destino lleva la distancia? El mismo experimento, pero
+# dejando la distancia de cada viaje como estaba (un viaje imposible a propósito: solo
+# sirve para separar lo que el modelo atribuye a la distancia de lo que atribuye al resto
+# de variables del destino)
+sin_dist <- function(cambiar) \(df, v) { d2 <- cambiar(df, v); d2$DIST_KM <- df$DIST_KM; d2 }
+region <- region |>
+  left_join(media_por_valor(curvas(esp, regiones, sin_dist(con_region))) |> rename(pred_sin_dist = pred),
+            by = "valor")
+zona <- zona |>
+  left_join(media_por_valor(curvas(ext, zonas, sin_dist(con_zona))) |> rename(pred_sin_dist = pred),
+            by = "valor")
+region |> select(valor, pred, pred_sin_dist); zona |> select(valor, pred, pred_sin_dist)
 
 saveRDS(list(noches = noches, aloja = aloja, region = region, zona = zona,
              n_esp = nrow(esp), n_ext = nrow(ext), pred_media = mean(predecir(tr))),

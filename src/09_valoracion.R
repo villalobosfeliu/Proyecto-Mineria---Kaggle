@@ -40,7 +40,8 @@ tr05 <- d05 |> filter(set == "train")
 tr03 <- d03 |> filter(set == "train")
 stopifnot(identical(tr05$GASTOFI_TOTAL, tr03$GASTOFI_TOTAL))
 y <- tr05$GASTOFI_TOTAL
-nuevas <- readRDS(here("data", "processed", "05_resultados.rds"))$vars_finales
+# Variables creadas: las de 05_features.R y la distancia (05c_distancia.R)
+nuevas <- c(readRDS(here("data", "processed", "05_resultados.rds"))$vars_finales, "DIST_KM")
 
 estadisticas <- function(x) {
   tibble(min = min(x), Q1 = unname(quantile(x, .25)), mediana = median(x), media = mean(x),
@@ -122,11 +123,20 @@ val_xgb <- valorar("XGBoost Tweedie monótono y corregido",
                    evaluar_cv(tr05, xgb_ajustado, "XGBoost Tweedie monótono y corregido (05)"), tr05,
                    xgb_ajustado(tr05, tr05), NA_real_, imp_xgb)
 
-modelos <- list(baseline = val_baseline, rf = val_rf, xgb = val_xgb)
+# 4. Modelo final que se entrega: el XGBoost anterior sin las variables posteriores al
+# viaje (la satisfacción), con su número de árboles y su corrección (14_sin_satisfaccion.R)
+tr05_ss   <- tr05 |> select(-any_of(VARS_POST_VIAJE))
+imp_final <- importancia_xgb(xgb_entrenar(XGB_FINAL, tr05_ss), predictores(tr05_ss)) |>
+  rename(importancia = ganancia)
+val_final <- valorar("XGBoost final (sin la satisfacción)",
+                     evaluar_cv(tr05_ss, xgb_final, "XGBoost final sin la satisfacción (05)"), tr05_ss,
+                     xgb_final(tr05_ss, tr05_ss), NA_real_, imp_final)
+
+modelos <- list(baseline = val_baseline, rf = val_rf, xgb = val_xgb, final = val_final)
 map(modelos, \(m) m$rmse) |> list_rbind(names_to = "modelo")
 map_dbl(modelos, \(m) m$contexto$r2)
 
-# 4. Guardar ---------------------------------------------------------------------------
+# 5. Guardar ---------------------------------------------------------------------------
 saveRDS(list(modelos = modelos, gasto = estadisticas(y), rmse_nulo = sqrt(mean((y - mean(y))^2)),
              p95 = unname(cortes[["95%"]])),
         here("data", "processed", "09_resultados.rds"))
