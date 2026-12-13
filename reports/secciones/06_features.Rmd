@@ -209,12 +209,100 @@ factores con muchos niveles, como `PROVDEST`), porque ofrecen más cortes candid
 diagrama sirve para describir el modelo, y la decisión de qué variables incluir se tomó con
 validación cruzada.
 
-**Una variable más, añadida al final del proyecto.** Al revisar el preprocesado con el modelo
-final (sección 7, apartado "El preprocesado, revisado con el XGBoost") se añadió la **distancia en
-km** entre la residencia y el destino (`DIST_KM`, `src/05c_distancia.R`). No pasó por la selección
-de este apartado, que se hizo con el *random forest*, sino por la del XGBoost, y con tres semillas
-para no confundir el efecto con el ruido. Por eso aparece en el diagrama de Pareto, que es la
-importancia del bosque ajustado con todas las variables que usan los modelos finales, y en el puesto
-`r emb_pos("DIST_KM")`: resume en un número el destino y lo lejos que queda de casa.
+## La distancia en km, añadida al final del proyecto
+
+```{r features-distancia-setup, include = FALSE}
+# La distancia en km (05c_distancia.R; distancia_km() en 00_funciones.R)
+dist_tr <- readRDS(here("data", "processed", "05_datos.rds")) |> filter(set == "train") |>
+  mutate(extranjero = PAISDEST != "España")
+dist_res <- dist_tr |> group_by(extranjero) |>
+  summarise(km_mediana = median(DIST_KM), cor = cor(DIST_KM, GASTOFI_TOTAL))
+dist_r <- function(ext, campo) dist_res[[campo]][dist_res$extranjero == ext]
+dist_tramos <- dist_tr |> filter(!extranjero) |>
+  mutate(tramo = cut(DIST_KM, c(-Inf, 50, 100, 200, 400, 700, 1500, Inf))) |>
+  group_by(tramo) |> summarise(viajes = n(), mediana = median(GASTOFI_TOTAL))
+dist_zonas <- dist_tr |> filter(extranjero) |> group_by(PAISDEST) |>
+  summarise(km = mean(DIST_KM), gasto = mean(GASTOFI_TOTAL))
+dist_z <- function(z, campo) dist_zonas[[campo]][dist_zonas$PAISDEST == z]
+# Con el criterio de este apartado: el random forest ajustado con las diez variables elegidas,
+# sin la distancia (05_resultados.rds) y con ella (09_valoracion.R), con los mismos folds
+dist_pf_sin <- fea$por_fold[[fea$elegida]]
+dist_val    <- readRDS(here("data", "processed", "09_resultados.rds"))$modelos
+dist_pf_con <- dist_val$rf$por_fold
+dist_imp    <- function(m) m$importancia$parte[m$importancia$variable == "DIST_KM"]
+# Con el XGBoost y tres semillas (13_distancia.R)
+dist_x <- readRDS(here("data", "processed", "13_resultados.rds"))$tabla
+```
+
+**Por qué.** De las variables de este apartado, la que más mejoró el RMSE fue `MISMA_CCAA`, si el
+destino está en la propia comunidad de residencia (`r num(-fea_fila("MISMA_CCAA")$diferencia, 1)` €
+por sí sola, en los cinco *folds*). En el fondo es una distancia muy tosca, con solo dos valores:
+dentro o fuera de casa. Una distancia de verdad debería aportar más matiz: no es lo mismo ir de
+Madrid a Toledo que de Madrid a Canarias, ni a Francia que a América. La idea surgió al final del
+proyecto, al revisar las variables con el modelo final (sección 7, apartado "El preprocesado,
+revisado con el XGBoost"), pero se explica aquí, con las demás variables creadas.
+
+**Cómo se calcula** (`distancia_km()` en `00_funciones.R`, aplicada en `src/05c_distancia.R`). Es
+la distancia en línea recta sobre la esfera terrestre (fórmula del haversine) entre dos puntos:
+
+- **Origen.** La encuesta solo da la comunidad de residencia, no la provincia ni el municipio, así
+  que se usa un punto por comunidad: su principal centro de población (Madrid, Barcelona,
+  Valencia...) o, donde la población está más repartida, un punto central (Andalucía, Galicia,
+  Castilla-La Mancha).
+- **Destino, en los viajes por España:** la capital de la provincia de destino (`PROVDEST`).
+- **Destino, en los viajes al extranjero:** la encuesta solo da la zona del mundo, así que se usa un
+  punto representativo de cada una: París para el resto de Europa, Marrakech para África, el
+  Caribe para América y la India para el resto del mundo. Es una aproximación gruesa, pero importa
+  poco: la zona ya la conoce el modelo por `PAISDEST`, y lo que la distancia añade es la escala
+  (América queda unas siete veces más lejos que Europa).
+
+Todos los viajes tienen residencia y destino, así que no hay valores perdidos. Cuando el destino
+está en la misma provincia que el punto de residencia, la distancia es 0.
+
+**Cómo se relaciona con el gasto.** La mitad de los viajes por España recorre menos de
+`r num(dist_r(FALSE, "km_mediana"), 0)` km, y la de los viajes al extranjero, menos de
+`r num(dist_r(TRUE, "km_mediana"), 0)` km (casi todos van a Europa). La relación con el gasto es
+fuerte: una correlación de `r num(dist_r(FALSE, "cor"), 2)` en los viajes por España y de
+`r num(dist_r(TRUE, "cor"), 2)` en el extranjero.
+
+```{r features-distancia, fig.cap = "Gasto de cada viaje de train según la distancia entre la residencia y el destino, con los dos ejes en escala logarítmica (en el horizontal, con el 0 incluido: los viajes dentro de la provincia del punto de residencia). Línea: tendencia suavizada.", fig.height = 3.6, out.width = "95%"}
+dist_tr |>
+  mutate(destino = factor(if_else(extranjero, "Viajes al extranjero", "Viajes por España"),
+                          levels = c("Viajes por España", "Viajes al extranjero"))) |>
+  ggplot(aes(DIST_KM, GASTOFI_TOTAL)) +
+  geom_point(alpha = 0.12, size = 0.8, colour = "grey40") +
+  geom_smooth(method = "gam", formula = y ~ s(x, k = 6), colour = "steelblue", se = FALSE,
+              linewidth = 1) +
+  facet_wrap(~ destino, scales = "free_x") +
+  scale_x_continuous(trans = scales::pseudo_log_trans(sigma = 10), breaks = c(0, 100, 1000, 5000),
+                     labels = \(x) num(x, 0)) +
+  scale_y_log10(labels = \(x) num(x, 0)) +
+  labs(x = "Distancia entre la residencia y el destino (km)", y = "Gasto del viaje (€)") +
+  theme_minimal()
+```
+
+En España, el gasto sube poco hasta los 200 km (el gasto mediano pasa de
+`r num(dist_tramos$mediana[1], 0)` € en los viajes de menos de 50 km a
+`r num(dist_tramos$mediana[3], 0)` € entre 100 y 200 km) y mucho a partir de ahí:
+`r num(dist_tramos$mediana[4], 0)` € entre 200 y 400 km, `r num(dist_tramos$mediana[5], 0)` € entre
+400 y 700 km y `r num(dist_tramos$mediana[7], 0)` € a más de 1.500 km, sobre todo viajes entre la
+península y Canarias. En el extranjero, los viajes a Europa y a África, a unos 1.000 km, gastan de
+media unos `r num(round(mean(c(dist_z("Resto de Europa", "gasto"), dist_z("África", "gasto"))), -2), 0)` €, y
+los de América y el resto del mundo, a más de 7.000 km, cerca de
+`r num(round(mean(c(dist_z("América", "gasto"), dist_z("Resto del mundo", "gasto"))), -2), 0)` €.
+
+**Cómo se validó.** Con el criterio de este apartado, el *random forest* ajustado y los mismos
+*folds*, añadida a las diez variables ya elegidas baja el RMSE de `r num(fea$rmse_final, 1)` a
+`r num(dist_val$rf$rmse$cv, 1)` € (`r num(fea$rmse_final - dist_val$rf$rmse$cv, 1)` € menos) y mejora
+en `r local({n <- sum(dist_pf_con < dist_pf_sin); if (n == 5) "los cinco" else paste(n, "de los cinco")})` *folds*. Con el XGBoost, el modelo final, se
+comprobó además con tres semillas, porque con él una diferencia así puede ser ruido (sección 7):
+mejora con las tres, `r num(mean(dist_x$mejora), 1)` € de media. Se adopta.
+
+**Qué peso tiene.** Es la primera variable del diagrama de Pareto anterior (un
+`r pct(dist_imp(dist_val$rf), 0)` de la importancia del bosque ajustado) y también la primera del
+XGBoost (un `r pct(dist_imp(dist_val$xgb), 0)` de su ganancia). Pero, como se ha visto con
+`MISMA_CCAA` y `LOG_NPERNOC`, importante no es lo mismo que imprescindible: lo que aporta de verdad
+es lo que mide la validación cruzada, uno o dos euros, porque buena parte de su información ya la
+tenían el destino y `MISMA_CCAA`.
 
 <!-- Pendiente: RMSE público del envío con variables nuevas (ver submissions/registro.md). -->

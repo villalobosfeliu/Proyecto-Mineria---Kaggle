@@ -1454,9 +1454,6 @@ pr_q  <- pr12 |> filter(tipo == "Quitar una variable actual") |> mutate(var = st
 pr_a  <- pr12 |> filter(tipo == "Añadir una candidata") |> mutate(var = str_remove(version, "^Con "))
 pr13  <- readRDS(here("data", "processed", "13_resultados.rds"))
 pr_s  <- pr13$tabla
-pr_km <- readRDS(here("data", "processed", "05_datos.rds")) |> filter(set == "train") |>
-  group_by(extranjero = PAISDEST != "España") |>
-  summarise(km_mediana = median(DIST_KM), cor = cor(DIST_KM, GASTOFI_TOTAL))
 ```
 
 Las decisiones del preprocesado de las secciones 3 a 6 (limpieza, imputación y variables nuevas)
@@ -1538,16 +1535,11 @@ gridExtra::grid.arrange(pr_barras(pr_q, "Al quitar una variable de la sección 6
 
 **La distancia en km.** Si la variable más útil es `MISMA_CCAA`, que en el fondo mide la distancia de
 forma tosca (dentro o fuera de la propia comunidad), una distancia de verdad debería aportar más
-matiz: no es lo mismo ir de Madrid a Toledo que de Madrid a Canarias. Se construyó `DIST_KM`
-(`distancia_km()` en `00_funciones.R`): la distancia en línea recta entre el principal centro de
-población de la comunidad de residencia (la encuesta no da la provincia de origen) y la capital de
-la provincia de destino; en los viajes al extranjero, un punto representativo de cada zona (París
-para el resto de Europa, Marrakech para África, el Caribe para América y la India para el resto del
-mundo), una aproximación gruesa que importa poco porque la zona ya la conoce el modelo. Su relación
-con el gasto es fuerte: correlación de `r num(pr_km$cor[!pr_km$extranjero], 2)` en los viajes por
-España (la mitad recorre menos de `r num(pr_km$km_mediana[!pr_km$extranjero], 0)` km) y de
-`r num(pr_km$cor[pr_km$extranjero], 2)` en el extranjero. Por lo visto con el ruido, se evaluó con
-tres semillas (`src/13_distancia.R`):
+matiz: no es lo mismo ir de Madrid a Toledo que de Madrid a Canarias. Se construyó la distancia en
+línea recta entre la residencia y el destino, `DIST_KM`; cómo se calcula y cómo se relaciona con el
+gasto se explica en la sección 6, con las demás variables creadas (apartado "La distancia en km,
+añadida al final del proyecto"). Por lo visto con el ruido, con el XGBoost se evaluó con tres
+semillas (`src/13_distancia.R`):
 
 ```{r prep-distancia}
 pr_s |>
