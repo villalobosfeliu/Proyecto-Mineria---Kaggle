@@ -6,6 +6,11 @@
 # Salida:  data/processed/10_resultados.rds
 #          submissions/AAAA-MM-DD_superlearner.csv (aunque no se adopte: candidato a envío final)
 #
+# Variante sin las variables posteriores al viaje (VARS_POST_VIAJE, la satisfacción):
+#   Rscript src/10_superlearner.R sin_satisf
+# usa las predicciones sin ellas de 14_sin_satisfaccion.R (14_resultados.rds) en lugar
+# de las de 08x y guarda 10_resultados_sin_satisf.rds y AAAA-MM-DD_superlearner_sin_satisf.csv.
+#
 # Idea (clase de métodos de ensemble; script SuperLearners.R del laboratorio): una
 # media de modelos solo mejora al mejor de ellos si se equivocan en viajes
 # distintos. El XGBoost, el XGBoost de error cuadrático y el random forest fallan
@@ -33,8 +38,12 @@
 source(here::here("src", "00_funciones.R"))
 library(mgcv)  # cargado (no solo mgcv::) porque la familia Tweedie usa funciones internas del paquete
 
+SIN_SATISF <- "sin_satisf" %in% commandArgs(trailingOnly = TRUE)   # variante sin la satisfacción
+sufijo     <- if (SIN_SATISF) "_sin_satisf" else ""
+
 d  <- readRDS(here("data", "processed", "05_datos.rds")) |> preparar_minimo()
-xg <- readRDS(here("data", "processed", "08x_resultados.rds"))
+if (SIN_SATISF) d <- d |> select(-any_of(VARS_POST_VIAJE))
+xg <- readRDS(here("data", "processed", if (SIN_SATISF) "14_resultados.rds" else "08x_resultados.rds"))
 fold_de <- leer_folds()
 
 # 1. Datos para los modelos que no son de árboles -------------------------------------
@@ -213,7 +222,8 @@ P_test <- cbind(xgb = de_08(xg$finales$final),
                 glm = glm_penalizado(tr, te), gam = gam_tweedie(trc, tec),
                 svr = svr_log(trc, tec, svr_coste), knn = knn_reg(trc, tec, knn_k))
 stopifnot(!anyNA(P_test))
-escribir_submission(te$ID, pmax(as.numeric(P_test %*% sl$pesos[colnames(P_test)]), 0), "superlearner")
+escribir_submission(te$ID, pmax(as.numeric(P_test %*% sl$pesos[colnames(P_test)]), 0),
+                    paste0("superlearner", sufijo))
 
 saveRDS(list(diagnostico = diagnostico, cor_errores = cor_errores, mezclas = tabla_mezclas,
              pesos = map(res_mezclas, "pesos"), pesos_fold = map(res_mezclas, "pesos_fold"),
@@ -221,4 +231,4 @@ saveRDS(list(diagnostico = diagnostico, cor_errores = cor_errores, mezclas = tab
              adoptado = adoptado, svr_coste = svr_coste, knn_k = knn_k, ajuste = ajuste,
              conv_gam = conv_gam, vars_cat = vars_cat, vars_num = vars_num,
              oof = as_tibble(Z) |> mutate(ID = tr$ID, real = y, fold = fold)),
-        here("data", "processed", "10_resultados.rds"))
+        here("data", "processed", paste0("10_resultados", sufijo, ".rds")))

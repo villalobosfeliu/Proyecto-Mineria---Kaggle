@@ -2,12 +2,13 @@
 # 08e_dependencia_parcial.R - Cómo usa el XGBoost final sus variables principales
 # Proyecto: ETR Travel Spending Prediction (Grupo 4)
 #
-# Entrada: data/processed/05_datos.rds, 08d_resultados.rds (los tres viajes de ejemplo)
+# Entrada: data/processed/05_datos.rds, 08d_resultados.rds (los tres viajes de ejemplo);
+#          el modelo final se fija en 00_funciones.R (XGB_FINAL, de 14_sin_satisfaccion.R)
 # Salida:  data/processed/08e_resultados.rds
 #
 # Gráficos de dependencia parcial, como plot(gbm.fit, i = ...) en el script
-# Boosting.R del laboratorio. Se entrena el modelo final (XGB_TWEEDIE, el de
-# xgb_ajustado() en 00_funciones.R) con todo train y, para cada viaje, se predice
+# Boosting.R del laboratorio. Se entrena el modelo final que se entrega (XGB_FINAL:
+# XGB_TWEEDIE sin la satisfacción, 00_funciones.R) con todo train y, para cada viaje, se predice
 # su gasto cambiando SOLO una variable y dejando el resto como está:
 #   - cada viaje con cada valor de la variable da una curva individual (ICE);
 #   - la media de todos los viajes para cada valor es la dependencia parcial.
@@ -31,10 +32,12 @@
 source(here::here("src", "00_funciones.R"))
 library(xgboost)
 
-d  <- readRDS(here("data", "processed", "05_datos.rds")) |> preparar_minimo()
+# El modelo final que se entrega: sin las variables posteriores al viaje (XGB_FINAL)
+d  <- readRDS(here("data", "processed", "05_datos.rds")) |> preparar_minimo() |>
+  select(-any_of(VARS_POST_VIAJE))
 tr <- d |> filter(set == "train")
-m  <- xgb_entrenar(XGB_TWEEDIE, tr)
-predecir <- function(df) xgb_predecir(m, XGB_TWEEDIE, df)
+m  <- xgb_entrenar(XGB_FINAL, tr)
+predecir <- function(df) xgb_predecir(m, XGB_FINAL, df)
 
 # Predicción de cada viaje de `datos` con la variable cambiada a cada valor
 curvas <- function(datos, valores, cambiar) {

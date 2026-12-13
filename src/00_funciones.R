@@ -54,6 +54,11 @@ kpis <- function(real, pred, tol = sqrt(.Machine$double.eps)) {
 # set, ID y grupo_dup son identificadores; GASTOFI_TOTAL es el objetivo.
 NO_PREDICTORES <- c("set", "ID", "GASTOFI_TOTAL", "grupo_dup")
 
+# Variables que solo se conocen después del viaje (lo señaló el profesor): fuera del
+# modelo final y de los envíos finales (14_sin_satisfaccion.R). GRADO_SATISF_APLICA
+# solo marca en qué viajes se pregunta la satisfacción (depende del motivo del viaje).
+VARS_POST_VIAJE <- c("GRADO_SATISF", "GRADO_SATISF_APLICA")
+
 predictores <- function(datos) setdiff(names(datos), NO_PREDICTORES)
 
 # Tratamiento mínimo de valores perdidos -----------------------------------------
@@ -199,6 +204,24 @@ xgb_modelo <- function(config) {
 }
 xgb_ajustado   <- xgb_modelo(XGB_TWEEDIE)
 xgb_cuadratico <- xgb_modelo(XGB_CUADRATICO)
+
+# El modelo final que se entrega: la configuración de XGB_TWEEDIE sin las variables
+# posteriores al viaje (VARS_POST_VIAJE), con el número de árboles y la corrección del
+# sesgo elegidos sin ellas (14_sin_satisfaccion.R; quitarlas cuesta 0,6 € de media con
+# cuatro semillas). xgb_final() las quita de los datos que recibe.
+XGB_FINAL <- modifyList(XGB_TWEEDIE, list(nrounds = 1100, calibracion = 1.0153))
+xgb_final <- function(entreno, nuevos) {
+  xgb_modelo(XGB_FINAL)(entreno |> select(-any_of(VARS_POST_VIAJE)),
+                        nuevos |> select(-any_of(VARS_POST_VIAJE)))
+}
+
+# Importancia por ganancia (cuánto reduce el error cada variable) de un XGBoost,
+# agregando las columnas one-hot de cada factor en su variable original (`vars`)
+importancia_xgb <- function(m, vars) {
+  xgboost::xgb.importance(model = m) |> as_tibble() |>
+    mutate(variable = map_chr(Feature, \(f) vars[startsWith(f, vars)][which.max(nchar(vars[startsWith(f, vars)]))])) |>
+    group_by(variable) |> summarise(ganancia = sum(Gain)) |> arrange(desc(ganancia))
+}
 
 # Distancia en km entre la residencia y el destino (05c_distancia.R, 13_distancia.R) --
 # Origen: el principal centro de población de la comunidad de residencia (la
