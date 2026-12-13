@@ -34,19 +34,17 @@ pd    <- leer("08e_resultados.rds")
 pr11  <- leer("11_resultados.rds")$tabla
 pr11v <- function(p) pr11$rmse_cv[str_detect(pr11$version, p)]
 pr13  <- leer("13_resultados.rds")$tabla
-s14   <- leer("14_resultados.rds")
-sl    <- leer("10_resultados_sin_satisf.rds")
+s14   <- leer("14_resultados.rds")   # el modelo final sin la satisfacción: cuánto depende de ella
+sl    <- leer("10_resultados.rds")
 val   <- leer("09_resultados.rds")
 val_m <- val$modelos
 source(here("reports", "valoracion.R"), local = knitr::knit_global())
-vb <- val_m$baseline; vr <- val_m$rf; vx <- val_m$xgb
-vf <- val_m$final   # el modelo final que se entrega: el XGBoost sin la satisfacción
+vb <- val_m$baseline; vr <- val_m$rf
+vf <- val_m$xgb   # el modelo final: el XGBoost Tweedie monótono y corregido
 
-# Notas públicas de Kaggle (submissions/registro.md); NA = todavía sin enviar
+# Notas públicas de Kaggle (submissions/registro.md)
 pub <- c(baseline = 243.98, rf = 199.67, tweedie = 202.52, ec_sin_ajustar = 197.41, ec = 200.86,
-         final = 190.81, superlearner = 191.83, final_dist = 177.31, sl_dist = 184.02,
-         final_ss = NA, sl_ss = NA)
-pub_txt <- function(x) if (is.na(x)) "pendiente" else paste(num(x, 2), "€")
+         final = 190.81, superlearner = 191.83, final_dist = 177.31, sl_dist = 184.02)
 ```
 
 # Resumen {-}
@@ -63,8 +61,7 @@ el RMSE.
 **El modelo final.** Un **XGBoost** (*gradient boosting* de árboles) con pérdida **Tweedie**, una
 **restricción de monotonía** (a igualdad de todo lo demás, más noches nunca pueden dar menos gasto)
 y una **corrección del sesgo**. Usa las variables de la encuesta, diez variables creadas y la
-**distancia en km** entre la residencia y el destino, y no usa la satisfacción con el viaje, que no
-se conoce en el momento de predecir.
+**distancia en km** entre la residencia y el destino.
 
 ```{r resumen-tabla}
 tibble(
@@ -85,11 +82,14 @@ tibble(
    (apartado 2).
 3. **Las variables creadas que más aportan miden la distancia**: si el destino está en la propia
    comunidad y la distancia en km (apartado 3).
-4. **XGBoost con pérdida Tweedie** en lugar del *random forest*: mejora al bosque en todos los
+4. **La satisfacción con el viaje se mantiene, con una advertencia**: mejora un poco la predicción,
+   pero no tiene sentido lógico como predictor, porque solo se conoce cuando el viaje ha terminado
+   (apartado 3).
+5. **XGBoost con pérdida Tweedie** en lugar del *random forest*: mejora al bosque en todos los
    tramos de gasto y en todos los *folds* (apartado 4).
-5. **La restricción de monotonía en las noches**, que impide aprender bajadas absurdas del gasto y
+6. **La restricción de monotonía en las noches**, que impide aprender bajadas absurdas del gasto y
    permite usar árboles más profundos (apartado 4).
-6. **El SuperLearner no se adopta**: combina bien varios modelos, pero su mejora no es consistente
+7. **El SuperLearner no se adopta**: combina bien varios modelos, pero su mejora no es consistente
    entre *folds* (apartado 4).
 
 # El problema y cómo se mide el éxito
@@ -280,12 +280,29 @@ en los cinco *folds*; con el XGBoost, `r num(mean(pr13$mejora), 1)` € de media
 **Es la variable más importante de los dos modelos** (un `r pct(v_parte(vf, "DIST_KM"), 0)` de la
 ganancia del modelo final).
 
-## Una variable que se quita: la satisfacción con el viaje
+## La satisfacción con el viaje: se mantiene, pero no tiene sentido lógico
 
-`GRADO_SATISF` es la satisfacción con el viaje, de 0 a 10. **Se pregunta al terminar el viaje, así
-que no se conoce cuando hay que predecir el gasto**, y no tiene sentido usarla como predictor (lo
-señaló el profesor). Se quita del modelo final y de los envíos finales, junto con
-`GRADO_SATISF_APLICA`, que solo indicaba en qué viajes se hace esa pregunta.
+```{r satisf-cifras, include = FALSE}
+sat <- tr |> filter(GRADO_SATISF_APLICA == "Sí")
+sat_cor <- cor(sat$GRADO_SATISF, sat$GASTOFI_TOTAL)
+sat_imp <- vf$importancia |> filter(variable == "GRADO_SATISF")
+```
+
+`GRADO_SATISF` es la satisfacción con el viaje, de 0 a 10. **Como predictor del gasto no tiene
+sentido lógico**, por dos motivos:
+
+- **Se conoce después del viaje.** La encuesta la pregunta cuando el viaje ya ha terminado. Un modelo
+  que predice el gasto de un viaje debería usar solo lo que se sabe antes de hacerlo o al
+  planificarlo (el destino, las noches, el alojamiento, el transporte...). La satisfacción es un
+  resultado del viaje, como el propio gasto, no una característica suya.
+- **No explica el gasto.** Estar más satisfecho no hace gastar más, y en los datos apenas se
+  relacionan: en los viajes en que se pregunta, la correlación entre la satisfacción y el gasto es
+  de `r num(sat_cor, 2)`.
+
+Aun así, **se mantiene en el modelo, con la conformidad del profesor**: en esta competición el test
+también la tiene, y mejora la predicción, aunque muy poco. Para saber cuánto depende el modelo de
+ella, se quitó junto con `GRADO_SATISF_APLICA` (que solo indica en qué viajes se hace la pregunta)
+y se repitió la validación cruzada con cuatro semillas:
 
 ```{r satisf}
 s14$semillas |>
@@ -294,12 +311,11 @@ s14$semillas |>
   kable(caption = "El XGBoost final con y sin la satisfacción, con cuatro semillas (validación cruzada)", align = "rrrrr")
 ```
 
-Quitarla cuesta `r num(mean(s14$semillas$dif), 1)` € de media, dentro del ruido: con una semilla
-empeora `r num(max(s14$semillas$dif), 1)` € y con otra mejora. La satisfacción apenas aportaba, y
-lo que aportaba no se podría usar en la realidad. El ajuste de los hiperparámetros y las
-comparaciones del apartado siguiente se hicieron con ella (informe largo, sección 7). Quitar una
-variable de tan poco peso apenas cambia la configuración óptima, así que se mantiene la del ajuste y
-solo se vuelve a elegir el número de árboles.
+Quitarla cuesta `r num(mean(s14$semillas$dif), 1)` € de media, dentro del ruido: con la semilla de
+siempre, `r num(s14$semillas$dif[1], 1)` €, y con otra el modelo incluso mejora. En el modelo final
+pesa un `r pct(sat_imp$parte, 1)` de la ganancia (es la variable número `r sat_imp$puesto` de
+`r nrow(vf$importancia)`). **El modelo apenas depende de ella**: si se usara para predecir el gasto
+antes del viaje, que es cuando tendría sentido hacerlo, habría que quitarla, y predeciría casi igual.
 
 # Elección del modelo
 
@@ -394,8 +410,8 @@ tibble(
                      "Viajes por árbol", "Tasa de aprendizaje (eta)", "Número de árboles", "Restricción de monotonía",
                      "Corrección del sesgo"),
   Valor = c("Tweedie, potencia 1,2", p$max_depth, num(p$min_child_weight, 0), pct(p$colsample_bytree, 0),
-            pct(p$subsample, 0), num(p$eta, 2), num(s14$rondas[["final"]], 0), "Noches (y su logaritmo)",
-            paste0("× ", num(s14$calibracion, 4))),
+            pct(p$subsample, 0), num(p$eta, 2), num(XGB_TWEEDIE$nrounds, 0), "Noches (y su logaritmo)",
+            paste0("× ", num(XGB_TWEEDIE$calibracion, 4))),
   `Por qué` = c("Escala multiplicativa sin dejar de mirar los errores en euros",
                 "Combina varias variables; con la restricción ya no sobreajusta",
                 "Hojas sin tamaño mínimo: la restricción ya frena el sobreajuste",
@@ -411,7 +427,7 @@ tibble(
 
 La **corrección del sesgo** merece una explicación. Al trabajar en escala logarítmica, la Tweedie
 encoge las correcciones hacia el centro y predice de media
-`r num(g$media * (1 - 1 / s14$calibracion), 1)` € por debajo del gasto real. Se corrige sin tocar
+`r num(g$media * (1 - 1 / XGB_TWEEDIE$calibracion), 1)` € por debajo del gasto real. Se corrige sin tocar
 el modelo, multiplicando todas las predicciones por un único número (gasto medio real / predicción
 media), estimado con las predicciones fuera de *fold*. No es combinar modelos, sino recalibrar el
 mismo: el sesgo desaparece y el RMSE baja algo menos de 1 €.
@@ -458,8 +474,7 @@ tibble(
 ## La comparación final
 
 ```{r comparacion}
-cmp <- list(`Random forest por defecto (baseline)` = vb, `Random forest ajustado` = vr,
-            `XGBoost final, con la satisfacción` = vx, `XGBoost final (sin la satisfacción)` = vf)
+cmp <- list(`Random forest por defecto (baseline)` = vb, `Random forest ajustado` = vr, `XGBoost final` = vf)
 imap(cmp, \(m, n) tibble(Modelo = n, `RMSE CV (€)` = num(v_r(m, "cv"), 1),
                          `RMSE por fold (€)` = paste(num(m$por_fold, 0), collapse = " · "),
                          `R²` = pct(m$contexto$r2, 1), `Error medio (€)` = num(m$contexto$sesgo, 1),
@@ -501,8 +516,6 @@ sl_gan <- sl$por_fold_xgb - sl_pf
 sl_nombres <- c(xgb = "XGBoost final", xgb_cuadratico = "XGBoost de error cuadrático", rf = "random forest",
                 glm = "GLM penalizado", gam = "GAM", svr = "SVR", knn = "kNN")
 sl_con_peso <- sort(sl_w[sl_w > 0.005], decreasing = TRUE)
-# El SuperLearner con la satisfacción (enviado antes), para el apartado de Kaggle
-sl_con <- leer("10_resultados.rds")$mezclas |> filter(mezcla == "Todos los modelos")
 ```
 
 La última idea de la clase de *ensembles* es combinar modelos: el **SuperLearner** predice con una
@@ -628,13 +641,11 @@ xg_env <- tibble(
   envio = c("Baseline (RF por defecto)", "Random forest ajustado", "XGBoost Tweedie ajustado",
             "XGBoost cuadrático sin ajustar", "XGBoost cuadrático ajustado",
             "XGBoost Tweedie monótono y corregido", "SuperLearner",
-            "XGBoost final, con la distancia", "SuperLearner, con la distancia",
-            "XGBoost final, sin la satisfacción", "SuperLearner, sin la satisfacción"),
+            "XGBoost final, con la distancia", "SuperLearner, con la distancia"),
   cv  = c(mod_rmse("^Random Forest \\(euros"), aj$cv_final$rmse, 163.48, 168.12, 166.92, 156.81, 154.09,
-          v_r(vx, "cv"), sl_con$rmse_cv, v_r(vf, "cv"), sl_mx$rmse_cv),
+          v_r(vf, "cv"), sl_mx$rmse_cv),
   pub = unname(pub)
 ) |>
-  filter(!is.na(pub) | str_detect(envio, "satisfacción")) |>
   mutate(envio = fct_inorder(envio))
 ```
 
@@ -662,11 +673,11 @@ fue mucho mayor de lo que la validación cruzada hacía esperar, algo que con un
 interpretar.
 
 **Los dos envíos finales.** Kaggle cuenta el mejor de los dos envíos que se elijan. Se eligen el
-**XGBoost final** (`r pub_txt(pub[["final_ss"]])` en la pública) y el **SuperLearner**
-(`r pub_txt(pub[["sl_ss"]])`), los dos sin la satisfacción: el modelo final y la mejor alternativa por
-validación cruzada. Así se cubren los dos casos posibles: si la mitad privada del test se parece a la
-pública, donde el XGBoost sale mejor, contará el XGBoost; si se parece a nuestros datos, donde el
-SuperLearner es algo mejor de media, contará el SuperLearner.
+**XGBoost final** (`r num(pub[["final_dist"]], 2)` € en la pública) y el **SuperLearner**
+(`r num(pub[["sl_dist"]], 2)` €): el modelo final y la mejor alternativa por validación cruzada. Así
+se cubren los dos casos posibles: si la mitad privada del test se parece a la pública, donde el
+XGBoost sale mejor, contará el XGBoost; si se parece a nuestros datos, donde el SuperLearner es algo
+mejor de media, contará el SuperLearner.
 
 # Conclusiones
 
@@ -683,6 +694,10 @@ SuperLearner es algo mejor de media, contará el SuperLearner.
 - **No todo lo que tiene sentido mejora el modelo**: la plantilla robusta, la regularización, las
   tarifas medias o el SuperLearner eran ideas razonables, y la validación cruzada mostró que no
   compensaban.
+- **Y no todo lo que mejora el modelo tiene sentido**: la satisfacción con el viaje se conoce
+  después del viaje y no explica el gasto. Se mantiene porque el test la tiene y el modelo apenas
+  depende de ella (quitarla cuesta `r num(mean(s14$semillas$dif), 1)` € de media), pero para
+  predecir el gasto de un viaje antes de hacerlo habría que quitarla.
 
 # Anexo: el informe completo {-}
 

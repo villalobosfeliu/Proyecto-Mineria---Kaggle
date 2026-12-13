@@ -1642,8 +1642,7 @@ predicción media del modelo para cada uno de sus valores, dejando el resto de c
 
 Es lo que dibuja `plot(gbm.fit, i = ...)` en el script `Boosting.R` del laboratorio, y es la
 respuesta habitual al inconveniente de "caja negra" que las diapositivas atribuyen al *boosting*. Se
-calculó con el modelo final que se entrega, sin la satisfacción (apartado "Valoración del modelo
-final"), entrenado con todo train (`src/08e_dependencia_parcial.R`). Un detalle
+calculó con el modelo final entrenado con todo train (`src/08e_dependencia_parcial.R`). Un detalle
 técnico: las variables que llevan la misma información se cambian juntas, para no crear viajes
 imposibles (las noches con su logaritmo y su tramo; el gasto en alojamiento con el número de
 partidas de gasto; la comunidad de destino con su provincia, la más visitada de cada comunidad, y
@@ -2501,23 +2500,26 @@ s14   <- readRDS(here("data", "processed", "14_resultados.rds"))
 sl_ss <- readRDS(here("data", "processed", "10_resultados_sin_satisf.rds"))
 sl_ssx <- sl_ss$mezclas |> filter(mezcla == "Todos los modelos")
 sl_ss_gan <- sl_ss$por_fold_xgb - sl_ss$por_fold[["Todos los modelos"]]
-vf <- val_m$final
 f_res <- function(patron, campo) s14$resumen[[campo]][str_detect(s14$resumen$modelo, patron)]
+sat_imp <- vx$importancia |> filter(variable == "GRADO_SATISF")
 ```
 
-El modelo que se entrega es el XGBoost Tweedie monótono y corregido de este apartado, con un único
-cambio: **sin la satisfacción con el viaje**. El informe final, el documento principal de la
-entrega, presenta el modelo y las decisiones que llevan a él; aquí queda el detalle.
+El modelo final es el XGBoost Tweedie monótono y corregido de este apartado, con todas las
+variables y la distancia en km: `r num(v_r(vx, "cv"), 2)` € de RMSE de validación cruzada. Su
+batería de valoración completa está en "Valoración del XGBoost", más arriba, y el informe final, el
+documento principal de la entrega, la resume junto con las decisiones que llevan a él. Aquí quedan
+dos cuestiones: la satisfacción con el viaje y los envíos finales.
 
-**La satisfacción, fuera del modelo final.** `GRADO_SATISF` es la satisfacción con el viaje, de 0 a
-10, y se pregunta al terminarlo: en el momento de predecir el gasto no se conoce, así que no tiene
-sentido como predictor (lo señaló el profesor). Se quita del modelo final y de los envíos finales,
-junto con `GRADO_SATISF_APLICA`, que solo indicaba en qué viajes se hace esa pregunta (depende del
-motivo del viaje). El ajuste y las comparaciones de este apartado se hicieron con ellas y se
-mantienen así: quitar una variable de tan poco peso apenas cambia la configuración óptima, así que
-se conservan los hiperparámetros y solo se vuelven a elegir con la validación cruzada el número de
-árboles (`r num(s14$rondas[["final"]], 0)`) y el factor de corrección del sesgo
-(`r num(s14$calibracion, 4)`) (`src/14_sin_satisfaccion.R`).
+**La satisfacción con el viaje: se mantiene, pero no tiene sentido lógico.** `GRADO_SATISF` es la
+satisfacción con el viaje, de 0 a 10, y se pregunta cuando el viaje ya ha terminado. Como predictor
+del gasto no tiene sentido lógico: en el momento de predecir el gasto de un viaje no se conoce, y
+tampoco lo explica (estar más satisfecho no hace gastar más). El profesor permite mantenerla porque
+mejora la predicción, con la condición de señalarlo, y el test también la tiene. Para saber cuánto
+depende de ella el modelo, se quitó junto con `GRADO_SATISF_APLICA`, que solo indica en qué viajes
+se hace esa pregunta (depende del motivo del viaje). Se conservan los hiperparámetros del ajuste y
+solo se vuelven a elegir con la validación cruzada el número de árboles
+(`r num(s14$rondas[["final"]], 0)`) y el factor de corrección del sesgo (`r num(s14$calibracion, 4)`)
+(`src/14_sin_satisfaccion.R`).
 
 ```{r final-satisf}
 s14$semillas |>
@@ -2534,29 +2536,15 @@ modelos les pasa lo mismo: el XGBoost de error cuadrático cambia
 `r num(f_res("Random", "dif"), 1)` €. El SuperLearner sin la satisfacción
 (`src/10_superlearner.R sin_satisf`) da `r num(sl_ssx$rmse_cv, 2)` €,
 `r num(sl_ssx$mejora, 1)` € menos que el XGBoost final sin ella, y mejora en
-`r sum(sl_ss_gan > 0)` de los cinco *folds*: `r if (isTRUE(sl_ss$adoptado)) "cumple la regla del SuperLearner y se adoptaría" else "con la misma regla de antes, tampoco se adopta"`.
+`r sum(sl_ss_gan > 0)` de los cinco *folds*: `r if (isTRUE(sl_ss$adoptado)) "cumpliría la regla del SuperLearner" else "con la misma regla, tampoco se adoptaría"`.
+En el XGBoost final, la satisfacción pesa un `r pct(sat_imp$parte, 1)` de la ganancia (es la
+variable número `r sat_imp$puesto` de `r nrow(vx$importancia)`). **El modelo apenas depende de
+ella**: para predecir el gasto antes del viaje, que es cuando tendría sentido hacerlo, habría que
+quitarla, y predeciría casi igual. Esa versión queda preparada
+(`submissions/2026-12-13_xgb_final_sin_satisf.csv`), pero no se envía.
 
-**La batería de valoración del modelo final**, con las mismas medidas que los demás modelos:
-
-```{r final-ficha}
-v_ficha(vf)
-```
-
-```{r final-kpis}
-v_kpis(vf)
-```
-
-```{r final-tramos}
-v_tramos(vf)
-```
-
-Las cifras son casi las mismas que las del XGBoost con la satisfacción (valoración del XGBoost, más
-arriba): RMSE de `r num(v_r(vf, "cv"), 1)` € frente a `r num(v_r(vx, "cv"), 1)` €, R² de
-`r pct(vf$contexto$r2, 1)` frente a `r pct(vx$contexto$r2, 1)`, y el mismo reparto del error entre
-tramos, con el 5 % más caro concentrando el `r pct(tail(vf$por_tramo$parte_error, 1), 0)` del error
-cuadrático. La dependencia parcial de la valoración del XGBoost se calculó ya con este modelo.
-
-**Los envíos finales.** Se proponen el XGBoost final y el SuperLearner, los dos sin la satisfacción
-(`submissions/registro.md`): el modelo final y la mejor alternativa por validación cruzada. Kaggle
+**Los envíos finales.** Se eligen el XGBoost final y el SuperLearner, los dos con la distancia
+(`submissions/registro.md`): el modelo final y la mejor alternativa por validación cruzada, con
+`r num(pub[["final_dist"]], 2)` y `r num(pub[["sl_dist"]], 2)` € en la clasificación pública. Kaggle
 cuenta el mejor de los dos en la clasificación privada, así que la pareja cubre los dos casos
 discutidos en el apartado de Kaggle.
