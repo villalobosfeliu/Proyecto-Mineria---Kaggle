@@ -750,7 +750,8 @@ xg_rf  <- xg_m("^Random")
 
 # RMSE público de Kaggle (submissions/registro.md): se copia a mano tras cada envío
 pub <- c(baseline = 243.98, rf = 199.67, tweedie = 202.52, ec_sin_ajustar = 197.41, ec = 200.86,
-         final = 190.81, superlearner = 191.83)
+         final = 190.81, superlearner = 191.83,
+         final_dist = 177.31, sl_dist = 184.02)   # los dos últimos, ya con la distancia en km
 ```
 
 ### Por qué un segundo método
@@ -2425,11 +2426,30 @@ sl_env     <- leer_env("10_resultados_sin_distancia.rds", sl_r)
 xg_env <- tibble(
   envio = c("Baseline (RF por defecto)", "Random forest ajustado", "XGBoost Tweedie ajustado",
             "XGBoost cuadrático sin ajustar", "XGBoost cuadrático ajustado",
-            "XGBoost Tweedie monótono y corregido", "SuperLearner"),
-  cv  = unname(cv_env[c("baseline", "rf", "tweedie", "ec_sin_ajustar", "ec", "final", "superlearner")]),
-  pub = unname(pub[c("baseline", "rf", "tweedie", "ec_sin_ajustar", "ec", "final", "superlearner")])
+            "XGBoost Tweedie monótono y corregido", "SuperLearner",
+            "XGBoost final, con la distancia", "SuperLearner, con la distancia"),
+  cv  = c(unname(cv_env[c("baseline", "rf", "tweedie", "ec_sin_ajustar", "ec", "final", "superlearner")]),
+          sl_rx, sl_rs),
+  pub = unname(pub[c("baseline", "rf", "tweedie", "ec_sin_ajustar", "ec", "final", "superlearner",
+                     "final_dist", "sl_dist")])
 ) |>
   mutate(envio = fct_inorder(envio))
+# Los envíos con la distancia, en muestras de 755 viajes: el XGBoost con y sin la distancia,
+# y el SuperLearner frente al XGBoost (los dos con la distancia)
+xg_dist_d <- xg_oof_env |> select(ID, real, sin = pred_calibrado) |>
+  inner_join(xg_oof |> select(ID, con = pred_calibrado), by = "ID")
+set.seed(SEMILLA)
+xg_sim_dist <- replicate(5000, {
+  i <- sample(nrow(xg_dist_d), 755)
+  rmse(xg_dist_d$real[i], xg_dist_d$con[i]) - rmse(xg_dist_d$real[i], xg_dist_d$sin[i])
+})
+xg_p_dist <- mean(xg_sim_dist <= pub[["final_dist"]] - pub[["final"]])
+set.seed(SEMILLA)
+xg_sim_sl2 <- replicate(5000, {
+  i <- sample(length(sl_y), 755)
+  rmse(sl_y[i], sl_pred[i]) - rmse(sl_y[i], sl_Z[i, "xgb"])
+})
+xg_p_sl2 <- mean(xg_sim_sl2 >= pub[["sl_dist"]] - pub[["final_dist"]])
 # SuperLearner enviado frente al XGBoost enviado en muestras de 755 viajes
 sl_env_Z <- as.matrix(sl_env$oof[names(sl_mod)])
 sl_env_W <- sl_env$pesos_fold[["Todos los modelos"]]
@@ -2464,10 +2484,10 @@ xg_parte <- function(p) xg_conc$error[which(xg_conc$viajes >= p)[1]]
 ```
 
 La validación cruzada estima el error con viajes que el modelo no ha visto, pero la prueba real es
-el test. Se hicieron siete envíos a Kaggle, cuya clasificación pública usa la mitad del test (unos
-750 viajes):
+el test. Se hicieron nueve envíos a Kaggle, cuya clasificación pública usa la mitad del test (unos
+750 viajes); los dos últimos, ya con la distancia en km:
 
-```{r xgb-kaggle, fig.cap = paste0("Cada envío, con su RMSE de validación cruzada (círculo) y su RMSE en la clasificación pública de Kaggle (triángulo). En validación cruzada los envíos se separan hasta ", num(diff(range(xg_env$cv)), 0), " €; en la pública, el bosque ajustado y los tres primeros XGBoost quedan a ", num(diff(range(xg_pub4)), 0), " € entre sí."), fig.height = 3.4, out.width = "85%"}
+```{r xgb-kaggle, fig.cap = paste0("Cada envío, con su RMSE de validación cruzada (círculo) y su RMSE en la clasificación pública de Kaggle (triángulo). En validación cruzada los envíos se separan hasta ", num(diff(range(xg_env$cv)), 0), " €; en la pública, el bosque ajustado y los tres primeros XGBoost quedan a ", num(diff(range(xg_pub4)), 0), " € entre sí."), fig.height = 4.2, out.width = "85%"}
 xg_env |>
   pivot_longer(c(cv, pub), names_to = "medida", values_to = "rmse") |>
   mutate(medida = if_else(medida == "cv", "Validación cruzada", "Kaggle público")) |>
@@ -2479,7 +2499,7 @@ xg_env |>
   theme_minimal() + theme(legend.position = "top")
 ```
 
-Hay cinco hechos en el gráfico:
+Hay seis hechos en el gráfico:
 
 - **La nota pública siempre sale peor que la validación cruzada**, entre
   `r num(min(xg_env$pub - xg_env$cv), 0)` y `r num(max(xg_env$pub - xg_env$cv), 0)` € según el envío.
@@ -2493,17 +2513,27 @@ Hay cinco hechos en el gráfico:
   ganan al bosque por `r num(min(xg_env$cv[2] - xg_env$cv[3:5]), 0)`-`r num(max(xg_env$cv[2] - xg_env$cv[3:5]), 0)` €.
   El orden incluso se invierte: la Tweedie, la mejor de los tres en validación cruzada, es la peor
   de los cuatro en la pública.
-- **El XGBoost Tweedie monótono y corregido saca la mejor nota pública del equipo**:
+- **El XGBoost Tweedie monótono y corregido saca la mejor nota pública del equipo hasta entonces**:
   `r num(pub[["final"]], 1)` €, `r num(pub[["tweedie"]] - pub[["final"]], 1)` € menos que la Tweedie
   sin restricción y `r num(pub[["rf"]] - pub[["final"]], 1)` € menos que el bosque. Va en la
   dirección de la validación cruzada, pero con mucha menos ventaja: en validación cruzada gana al
   bosque por `r num(xg_env$cv[2] - xg_env$cv[6], 0)` €.
-- **El SuperLearner, el mejor en validación cruzada, saca `r num(pub[["superlearner"]], 1)` €**,
+- **El SuperLearner sin la distancia, el mejor en validación cruzada, saca `r num(pub[["superlearner"]], 1)` €**,
   `r num(pub[["superlearner"]] - pub[["final"]], 1)` € más que el XGBoost final. Es lo esperable con
   el ruido de la nota pública: en muestras de 755 viajes de nuestros datos, el SuperLearner sale peor
   que el XGBoost en un `r pct(xg_p_sl, 0)` de ellas, aunque en el conjunto de los viajes sea
   `r num(cv_env[["final"]] - cv_env[["superlearner"]], 1)` € mejor. Una diferencia de un euro en la pública no dice nada sobre cuál
   de los dos es mejor.
+- **Con la distancia en km, los dos mejoran mucho en la pública.** El XGBoost final baja de
+  `r num(pub[["final"]], 1)` a `r num(pub[["final_dist"]], 1)` € (`r num(pub[["final"]] - pub[["final_dist"]], 1)` € menos), la mejor nota del equipo,
+  y el SuperLearner, de `r num(pub[["superlearner"]], 1)` a `r num(pub[["sl_dist"]], 1)` €. Va en la dirección de la
+  validación cruzada, pero la mejora del XGBoost es mucho mayor de lo que esta hacía esperar
+  (`r num(cv_env[["final"]] - sl_rx, 1)` €): en muestras de 755 viajes de nuestros datos, una mejora así solo
+  sale en un `r pct(xg_p_dist, 1)` de ellas. Puede ser suerte de la muestra o una pista de qué tenían
+  de especial los viajes de la mitad pública (más abajo); con una sola nota no se puede distinguir.
+  Entre los dos, el XGBoost queda `r num(pub[["sl_dist"]] - pub[["final_dist"]], 1)` € por delante del SuperLearner, al
+  revés que en validación cruzada; en las muestras de 755 viajes, el SuperLearner pierde por tanto
+  en un `r pct(xg_p_sl2, 0)` de ellas: es poco frecuente, pero cabe en el ruido.
 
 **Por qué unos pocos viajes deciden la nota.** El RMSE eleva cada error al cuadrado, así que un error
 de 3.000 € pesa tanto como novecientos errores de 100 €. El gráfico siguiente ordena los viajes de
@@ -2567,7 +2597,8 @@ por `r num(xg_env$cv[2] - xg_env$cv[6], 0)` €, en la pública le gana por
 `r num(pub[["rf"]] - pub[["final"]], 0)` €, y una ventaja así de pequeña solo sale en un
 `r pct(xg_p_final, 0)` de las muestras. Lo más probable es que esa mitad contenga algunos viajes
 atípicos que perjudican a todos los XGBoost por igual; con los datos disponibles no se puede saber
-cuáles.
+cuáles. La gran mejora de la distancia en la pública apunta en esa dirección (quizá son viajes cuyo
+gasto depende mucho de lo lejos que se va), pero tampoco se puede confirmar.
 
 **Qué implica para la elección del modelo final.** La regla del proyecto sigue valiendo, y este
 episodio la refuerza: se decide con la validación cruzada, una medida con 6.034 viajes, ocho veces
@@ -2575,12 +2606,14 @@ mayor que la mitad pública. La clasificación final, además, se calcula con la
 que tendrá su propio azar. Por ese criterio y con la regla de adopción, el modelo final es el
 XGBoost Tweedie monótono y corregido (`r num(sl_rx, 1)` € en validación cruzada, ya con la distancia
 en km), y la mejor alternativa, el SuperLearner (`r num(sl_rs, 1)` €), que mejora la media pero no
-de forma consistente (apartado anterior). Sus notas públicas, enviadas antes de añadir la distancia
-(`r num(pub[["final"]], 1)` € el XGBoost y `r num(pub[["superlearner"]], 1)` € el SuperLearner),
-quedan a un euro, dentro del ruido medido arriba: no confirman ni desmienten nada, y tampoco habrían
+de forma consistente (apartado anterior). En la pública, las versiones enviadas antes de añadir la
+distancia (`r num(pub[["final"]], 1)` € el XGBoost y `r num(pub[["superlearner"]], 1)` € el SuperLearner)
+quedaban a un euro, y las de con la distancia, a `r num(pub[["sl_dist"]] - pub[["final_dist"]], 1)` €, ahora a favor del XGBoost. Las
+dos diferencias caben en el ruido medido arriba: no confirman ni desmienten nada, y tampoco habrían
 cambiado la decisión si hubieran salido al revés. Como Kaggle permite elegir dos envíos para la
-clasificación final, tiene sentido no depender de un solo modelo. La elección se cierra en el último
-apartado.
+clasificación final y cuenta el mejor de los dos, tiene sentido no depender de un solo modelo: la
+propuesta es elegir los dos con la distancia, el modelo final y la mejor alternativa por validación
+cruzada. La elección se cierra en el último apartado.
 
 La lección de método es que **una sola nota pública con 750 viajes es una medida muy ruidosa**, y
 reaccionar a ella cuesta envíos y lleva a conclusiones que el siguiente envío desmiente. Sirve para
