@@ -2613,7 +2613,11 @@ dos diferencias caben en el ruido medido arriba: no confirman ni desmienten nada
 cambiado la decisión si hubieran salido al revés. Como Kaggle permite elegir dos envíos para la
 clasificación final y cuenta el mejor de los dos, tiene sentido no depender de un solo modelo: la
 propuesta es elegir los dos con la distancia, el modelo final y la mejor alternativa por validación
-cruzada. La elección se cierra en el último apartado.
+cruzada. Así se cubren los dos casos posibles. Si la otra mitad del test se parece a la pública,
+donde el XGBoost sacó `r num(pub[["sl_dist"]] - pub[["final_dist"]], 1)` € menos, contará el XGBoost; si se parece a nuestros datos,
+donde el SuperLearner es `r num(sl_rx - sl_rs, 1)` € mejor de media, contará el SuperLearner. Elegir uno solo sería
+apostar por uno de los dos casos sin poder saber cuál es más probable. La elección se cierra en el
+último apartado.
 
 La lección de método es que **una sola nota pública con 750 viajes es una medida muy ruidosa**, y
 reaccionar a ella cuesta envíos y lleva a conclusiones que el siguiente envío desmiente. Sirve para
