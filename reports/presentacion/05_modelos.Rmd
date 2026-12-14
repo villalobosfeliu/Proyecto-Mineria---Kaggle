@@ -47,44 +47,59 @@ XGBoost cuadrático 166,9; Tweedie 163,5).
 
 ## 5 · Cómo mejoró cada modelo en el 5 % de viajes más caros
 
-```{r modelos-caros, fig.width = 7.6, fig.height = 2.75}
-# Mismas predicciones fuera de fold que la tabla anterior (modelos, base, corte), en el
-# orden en que se fue mejorando el modelo (sin el modelo nulo, que con su RMSE mucho
-# mayor aplastaría las demás barras). Cada barra es el RMSE de CV del modelo,
-# repartido según la parte del error cuadrático que viene del 5 % de viajes de gasto
-# real más alto y la que viene del resto.
-evolucion <- c("RF por defecto (baseline)", "RF ajustado",
-               "XGB error cuadrático", "XGB Tweedie sin monotonía", "XGBoost ganador", "SuperLearner")
-caro <- base$real >= corte
+```{r s05-modelos-caros, fig.width = 7.6, fig.height = 2.9}
+# Mismas predicciones fuera de fold que la tabla anterior (modelos, base), en el orden en
+# que se fue mejorando el modelo, y los mismos tramos de gasto real que la valoración del
+# informe (src/09_valoracion.R: cuartiles y percentil 95).
+evolucion <- c("RF por defecto (baseline)", "RF ajustado", "XGB error cuadrático",
+               "XGBoost ganador", "SuperLearner")
+corto_mc <- c("Baseline", "RF ajustado", "XGB cuadrático", "XGBoost ganador", "SuperLearner")
+tramos_mc <- c("25 % más baratos", "25-50 %", "50-75 %", "75-95 %", "5 % más caros")
+tramo_mc <- cut(base$real, quantile(base$real, c(0, .25, .5, .75, .95, 1)),
+                include.lowest = TRUE, labels = tramos_mc)
 mc <- imap(modelos[evolucion], \(m, n) {
-  e2 <- (m$p - base$real)^2
-  tibble(modelo = n, rmse = sqrt(mean(e2)), rmse_caro = sqrt(mean(e2[caro])),
-         prop_caro = sum(e2[caro]) / sum(e2))
+  tibble(e2 = (m$p - base$real)^2, tramo = tramo_mc) |>
+    summarise(viajes = n(), rmse = sqrt(mean(e2)), sse = sum(e2), .by = tramo) |>
+    mutate(modelo = corto_mc[match(n, evolucion)], parte_error = sse / sum(sse),
+           parte_viajes = viajes / sum(viajes))
 }) |>
   list_rbind() |>
-  mutate(modelo = factor(modelo, rev(evolucion)))
-mc_barras <- mc |>
-  reframe(parte = c("5 % de viajes más caros", "Resto (95 %)"),
-          valor = c(rmse * prop_caro, rmse * (1 - prop_caro)), .by = modelo) |>
-  mutate(parte = factor(parte, c("Resto (95 %)", "5 % de viajes más caros")))
-ggplot(mc_barras, aes(valor, modelo, fill = parte)) +
-  geom_col(width = 0.68) +
-  geom_text(data = mc, aes(x = rmse, y = modelo,
-                           label = paste0(num(rmse, 1), " €   ·   5 % caro: ", num(rmse_caro, 0),
-                                          " € (", pct(prop_caro, 0), " del error)")),
-            inherit.aes = FALSE, hjust = -0.04, size = 2.7) +
-  scale_fill_manual(values = c("5 % de viajes más caros" = "steelblue", "Resto (95 %)" = "grey80")) +
-  scale_x_continuous(limits = c(0, max(mc$rmse) * 1.85), breaks = seq(0, 400, 50), expand = c(0, 0)) +
-  labs(x = "RMSE de validación cruzada (€), repartido según el error cuadrático", y = NULL, fill = NULL) +
-  theme_minimal(base_size = 9.5) +
-  theme(legend.position = "top", panel.grid.major.y = element_blank(), panel.grid.minor = element_blank())
-mc_b <- mc |> filter(modelo == "RF por defecto (baseline)")
-mc_x <- mc |> filter(modelo == "XGBoost ganador")
+  mutate(modelo = factor(modelo, corto_mc), tramo = factor(tramo, tramos_mc))
+colores_mc <- c("Baseline" = "grey80", "RF ajustado" = "grey55", "XGB cuadrático" = "#9DBBD6",
+                "XGBoost ganador" = "steelblue", "SuperLearner" = "darkorange")
+# Izquierda: parte del error cuadrático de cada tramo, por modelo (rombo: parte de los viajes)
+p_mc1 <- ggplot(mc, aes(tramo, parte_error, fill = modelo)) +
+  geom_col(position = position_dodge(width = 0.85), width = 0.8) +
+  geom_point(data = distinct(mc, tramo, parte_viajes), aes(tramo, parte_viajes), inherit.aes = FALSE,
+             shape = 23, size = 2.2, fill = "white", colour = "grey20") +
+  geom_text(data = filter(mc, tramo == "5 % más caros"), aes(label = pct(parte_error, 0)),
+            position = position_dodge(width = 0.85), vjust = -0.35, size = 1.9) +
+  scale_y_continuous(labels = \(x) pct(x, 0), expand = expansion(mult = c(0, 0.1))) +
+  scale_x_discrete(labels = \(x) str_wrap(x, 9)) +
+  scale_fill_manual(values = colores_mc) +
+  labs(x = "Tramo de gasto real", y = "Parte del error cuadrático", fill = NULL,
+       title = "Dónde está el error (rombo: parte de los viajes)") +
+  theme_minimal(base_size = 8.5) +
+  theme(legend.position = "top", legend.key.size = unit(3, "mm"), panel.grid.major.x = element_blank(),
+        panel.grid.minor = element_blank(), plot.title = element_text(size = 8.5, colour = "grey30"))
+# Derecha: RMSE en el 5 % más caro, por modelo (la evolución)
+mc_caro <- filter(mc, tramo == "5 % más caros")
+p_mc2 <- ggplot(mc_caro, aes(rmse, fct_rev(modelo), fill = modelo)) +
+  geom_col(width = 0.65, show.legend = FALSE) +
+  geom_text(aes(label = paste(num(rmse, 0), "€")), hjust = -0.12, size = 2.6) +
+  scale_x_continuous(limits = c(0, max(mc_caro$rmse) * 1.22), expand = c(0, 0)) +
+  scale_fill_manual(values = colores_mc) +
+  labs(x = "RMSE en el 5 % más caro (€)", y = NULL, title = "Cuánto se equivoca en esos viajes") +
+  theme_minimal(base_size = 8.5) +
+  theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
+        plot.title = element_text(size = 8.5, colour = "grey30"))
+gridExtra::grid.arrange(p_mc1, p_mc2, ncol = 2, widths = c(1.6, 1))
+mc_b <- filter(mc_caro, modelo == "Baseline"); mc_x <- filter(mc_caro, modelo == "XGBoost ganador")
 ```
 
 \bclave
 Del *baseline* al XGBoost ganador, el RMSE en el 5 % de viajes más caros baja de
-`r num(mc_b$rmse_caro, 0)` € a `r num(mc_x$rmse_caro, 0)` €. Aun así, esos viajes pasan de
-concentrar el `r pct(mc_b$prop_caro, 0)` al `r pct(mc_x$prop_caro, 0)` del error cuadrático: siguen
-siendo donde más falla el modelo.
+`r num(mc_b$rmse, 0)` € a `r num(mc_x$rmse, 0)` €. Pero el resto de tramos también mejora,
+así que esos viajes siguen aportando más de la mitad del error cuadrático
+(`r pct(mc_b$parte_error, 0)` → `r pct(mc_x$parte_error, 0)`): es donde está el límite del modelo.
 \eclave
