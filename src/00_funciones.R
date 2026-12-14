@@ -54,9 +54,11 @@ kpis <- function(real, pred, tol = sqrt(.Machine$double.eps)) {
 # set, ID y grupo_dup son identificadores; GASTOFI_TOTAL es el objetivo.
 NO_PREDICTORES <- c("set", "ID", "GASTOFI_TOTAL", "grupo_dup")
 
-# Variables que solo se conocen después del viaje (lo señaló el profesor): fuera del
-# modelo final y de los envíos finales (14_sin_satisfaccion.R). GRADO_SATISF_APLICA
-# solo marca en qué viajes se pregunta la satisfacción (depende del motivo del viaje).
+# Variables que solo se conocen después del viaje: la satisfacción con el viaje y
+# GRADO_SATISF_APLICA, que solo marca en qué viajes se pregunta (depende del motivo).
+# El profesor permite mantenerlas porque mejoran la predicción, pero no tienen
+# sentido lógico como predictores; 14_sin_satisfaccion.R mide cuánto depende de
+# ellas el modelo final.
 VARS_POST_VIAJE <- c("GRADO_SATISF", "GRADO_SATISF_APLICA")
 
 predictores <- function(datos) setdiff(names(datos), NO_PREDICTORES)
@@ -205,22 +207,15 @@ xgb_modelo <- function(config) {
 xgb_ajustado   <- xgb_modelo(XGB_TWEEDIE)
 xgb_cuadratico <- xgb_modelo(XGB_CUADRATICO)
 
-# El modelo final que se entrega: la configuración de XGB_TWEEDIE sin las variables
-# posteriores al viaje (VARS_POST_VIAJE), con el número de árboles y la corrección del
-# sesgo elegidos sin ellas (14_sin_satisfaccion.R; quitarlas cuesta 0,6 € de media con
-# cuatro semillas). xgb_final() las quita de los datos que recibe.
-XGB_FINAL <- modifyList(XGB_TWEEDIE, list(nrounds = 1100, calibracion = 1.0153))
-xgb_final <- function(entreno, nuevos) {
-  xgb_modelo(XGB_FINAL)(entreno |> select(-any_of(VARS_POST_VIAJE)),
-                        nuevos |> select(-any_of(VARS_POST_VIAJE)))
-}
-
-# Importancia por ganancia (cuánto reduce el error cada variable) de un XGBoost,
-# agregando las columnas one-hot de cada factor en su variable original (`vars`)
-importancia_xgb <- function(m, vars) {
-  xgboost::xgb.importance(model = m) |> as_tibble() |>
-    mutate(variable = map_chr(Feature, \(f) vars[startsWith(f, vars)][which.max(nchar(vars[startsWith(f, vars)]))])) |>
-    group_by(variable) |> summarise(ganancia = sum(Gain)) |> arrange(desc(ganancia))
+# El modelo final sin las variables posteriores al viaje (VARS_POST_VIAJE). No es el
+# que se entrega: sirve para medir cuánto depende de ellas el modelo final
+# (14_sin_satisfaccion.R: quitarlas cuesta 0,6 € de media con cuatro semillas). Es la
+# configuración de XGB_TWEEDIE con el número de árboles y la corrección del sesgo
+# elegidos sin ellas; xgb_sin_satisf() las quita de los datos que recibe.
+XGB_SIN_SATISF <- modifyList(XGB_TWEEDIE, list(nrounds = 1100, calibracion = 1.0153))
+xgb_sin_satisf <- function(entreno, nuevos) {
+  xgb_modelo(XGB_SIN_SATISF)(entreno |> select(-any_of(VARS_POST_VIAJE)),
+                             nuevos |> select(-any_of(VARS_POST_VIAJE)))
 }
 
 # Distancia en km entre la residencia y el destino (05c_distancia.R, 13_distancia.R) --

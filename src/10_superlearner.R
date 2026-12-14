@@ -6,7 +6,8 @@
 # Salida:  data/processed/10_resultados.rds
 #          submissions/AAAA-MM-DD_superlearner.csv (aunque no se adopte: candidato a envío final)
 #
-# Variante sin las variables posteriores al viaje (VARS_POST_VIAJE, la satisfacción):
+# Variante sin las variables posteriores al viaje (VARS_POST_VIAJE, la satisfacción),
+# para medir cuánto depende de ellas la combinación (no se envía):
 #   Rscript src/10_superlearner.R sin_satisf
 # usa las predicciones sin ellas de 14_sin_satisfaccion.R (14_resultados.rds) en lugar
 # de las de 08x y guarda 10_resultados_sin_satisf.rds y AAAA-MM-DD_superlearner_sin_satisf.csv.

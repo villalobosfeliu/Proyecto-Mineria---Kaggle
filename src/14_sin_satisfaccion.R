@@ -1,26 +1,28 @@
 # ==============================================================================
-# 14_sin_satisfaccion.R - El modelo final sin las variables posteriores al viaje
+# 14_sin_satisfaccion.R - Cuánto depende el modelo final de la satisfacción
 # Proyecto: ETR Travel Spending Prediction (Grupo 4)
 #
 # Entrada: data/processed/05_datos.rds, folds.rds, 08x_resultados.rds
 # Salida:  data/processed/14_resultados.rds
-#          submissions/AAAA-MM-DD_xgb_final_sin_satisf.csv
+#          submissions/AAAA-MM-DD_xgb_final_sin_satisf.csv (preparado, no enviado)
 #
-# El profesor señaló que GRADO_SATISF (la satisfacción con el viaje, de 0 a 10) no
-# tiene sentido como predictor: se pregunta al terminar el viaje y no se conoce en
-# el momento de predecir el gasto. Se quita del modelo final y de los envíos
-# finales, junto con GRADO_SATISF_APLICA, que solo marcaba en qué viajes se hace
-# esa pregunta (VARS_POST_VIAJE en 00_funciones.R). El resto del proyecto (el
-# ajuste y las comparaciones de 07 a 13) se hizo con ellas y se mantiene así,
-# documentado; los hiperparámetros son los del ajuste (08_modelo_xgb.R) y solo el
-# número de rondas se vuelve a elegir con la validación cruzada.
+# GRADO_SATISF (la satisfacción con el viaje, de 0 a 10) se pregunta al terminar el
+# viaje: en el momento de predecir el gasto no se conoce, así que no tiene sentido
+# lógico como predictor. El profesor permite mantenerla porque mejora la predicción
+# (el test también la tiene), con la condición de señalarlo. El modelo final la
+# mantiene; este script mide cuánto depende de ella, quitándola junto con
+# GRADO_SATISF_APLICA, que solo marca en qué viajes se hace esa pregunta
+# (VARS_POST_VIAJE en 00_funciones.R). Los hiperparámetros son los del ajuste
+# (08_modelo_xgb.R) y solo el número de rondas se vuelve a elegir con la validación
+# cruzada.
 #   1. Coste: el XGBoost final con y sin ellas, con la semilla de siempre y otras
 #      tres (como en 08c: corrección del sesgo con el factor de los otros folds).
 #   2. Predicciones fuera de fold y de test sin ellas del XGBoost final, el
 #      XGBoost de error cuadrático y el random forest ajustado, con la misma
 #      estructura que 08x_resultados.rds, para el SuperLearner sin ellas
 #      (Rscript src/10_superlearner.R sin_satisf).
-#   3. Envío del XGBoost final sin ellas.
+#   3. Fichero de envío del XGBoost final sin ellas, por si hubiera que usar el
+#      modelo sin la satisfacción (no se envía).
 #
 # Tiempo de ejecución: unos 20 minutos.
 # ==============================================================================
@@ -120,6 +122,6 @@ saveRDS(list(quitar = quitar, semillas = tabla_semillas, resumen = resumen,
                             cuadratico = list(test = tibble(ID = te$ID, pred = test_cuad)))),
         here("data", "processed", "14_resultados.rds"))
 
-# El modelo final se fija en 00_funciones.R (XGB_FINAL): avisar si no coincide con lo de aquí
-if (!(XGB_FINAL$nrounds == final_sin$rondas && isTRUE(all.equal(round(factor_sin, 4), XGB_FINAL$calibracion))))
-  warning("XGB_FINAL (00_funciones.R) no coincide con lo calculado aquí: actualizarlo")
+# La variante sin ellas se fija en 00_funciones.R (XGB_SIN_SATISF): avisar si no coincide
+if (!(XGB_SIN_SATISF$nrounds == final_sin$rondas && isTRUE(all.equal(round(factor_sin, 4), XGB_SIN_SATISF$calibracion))))
+  warning("XGB_SIN_SATISF (00_funciones.R) no coincide con lo calculado aquí: actualizarlo")
