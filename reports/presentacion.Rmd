@@ -44,7 +44,7 @@ tex <- function(x) {
 leer  <- function(f) readRDS(here("data", "processed", f))
 tabla <- function(d, align = NULL, size = 8, escala = FALSE, escape = TRUE) {
   kable(d, format = "latex", booktabs = TRUE, align = align, linesep = "", escape = escape) |>
-    kableExtra::kable_styling(font_size = size * 10 / 11, position = "center",  # el texto base es de 10 pt
+    kableExtra::kable_styling(font_size = size, position = "center",
                               latex_options = if (escala) "scale_down" else "basic")
 }
 git_src <- function(f) paste0("\\href{", github, "/blob/main/", f, "}{\\texttt{", str_replace_all(f, "_", "\\\\_"), "}}")
@@ -201,14 +201,14 @@ mis_res$precision |>
   full_join(mis_res$cv |> filter(!str_detect(metodo, "indicador")) |> select(metodo, rmse_cv), by = "metodo") |>
   arrange(str_extract(metodo, "^M[0-9]")) |>
   transmute(`Método` = str_remove(metodo, "^M[0-9] "),
-            `Valores imposibles` = if_else(is.na(imposibles), "—", as.character(imposibles)),
-            `Error de imputación` = if_else(is.na(error_eq_acti), "—", num(error_eq_acti, 2)),
+            `Imposibles` = if_else(is.na(imposibles), "—", as.character(imposibles)),
+            `Error` = if_else(is.na(error_eq_acti), "—", num(error_eq_acti, 2)),
             `RMSE CV (€)` = num(rmse_cv, 1)) |>
-  tabla(align = "lrrr", size = 8, escala = TRUE)
+  tabla(align = "lrrr", size = 9, escala = TRUE)
 ```
 
 \scriptsize
-Error de imputación: error equilibrado en las actividades (0,5 = azar), imputando datos ocultados a
+Error: error equilibrado de la imputación de las actividades (0,5 = azar), con datos ocultados a
 propósito. El RMSE del modelo apenas cambia entre métodos: se elige por la calidad de la imputación.
 
 :::
@@ -233,11 +233,16 @@ eda_rho  <- cor(eda_tr$NPERNOC, eda_tr$GASTOFI_TOTAL, method = "spearman")
 
 ```{r atipicos-deteccion}
 out_res$decision |>
-  transmute(`Método` = str_replace_all(metodo, c("Tukey extremo: NPERNOC" = "Tukey (extremos): noches",
-                                                 "Tukey extremo: gasto" = "Tukey (extremos): gasto")),
-            Detectados = num(detectados, 0),
-            Causa = if_else(causa == "-", "—", causa)) |>
-  tabla(align = "lrl", size = 7, escala = TRUE)
+  transmute(`Método` = str_replace_all(metodo, c("Tukey extremo: NPERNOC" = "Tukey: noches",
+                                                 "Tukey extremo: gasto" = "Tukey: gasto",
+                                                 "Isolation Forest \\(1 %\\)" = "Isolation Forest")),
+            Casos = num(detectados, 0),
+            Causa = recode(causa, "-" = "—",
+                           "Estancias largas reales (verano, 2ª residencia)" = "Estancias largas reales",
+                           "Viajes largos al extranjero, avión, hotel" = "Viajes largos al extranjero",
+                           "Hogares numerosos que viajan juntos" = "Hogares numerosos",
+                           "Gastos inusuales pero posibles" = "Gastos raros, pero posibles")) |>
+  tabla(align = "lrl", size = 8, escala = TRUE)
 ```
 
 \scriptsize
@@ -296,7 +301,7 @@ fea$resumen |>
             `Mejora (€)` = num(-diferencia, 1), Folds = as.character(folds_mejora)) |>
   add_row(Variable = "DIST_KM", `Transformación / qué mide` = "Distancia residencia-destino (haversine), añadida al final",
           `Mejora (€)` = num(fea$rmse_final - v_r(vr, "cv"), 1), Folds = as.character(dist_folds)) |>
-  tabla(align = "llrr", size = 7)
+  tabla(align = "llrr", size = 8)
 ```
 
 \bclave
@@ -328,7 +333,7 @@ tribble(
   "Valores perdidos", "0: los estructurales, «No aplica»; los reales, imputados con missForest; la satisfacción, $-1$ donde no se pregunta",
   "Auxiliares (no predictores)", "ID, set (train/test) y grupo\\_dup (grupo de duplicados, para los \\emph{folds})"
 ) |>
-  tabla(align = "ll", size = 8, escape = FALSE) |>
+  tabla(align = "ll", size = 9, escape = FALSE) |>
   kableExtra::column_spec(1, width = "3.6cm", bold = TRUE) |>
   kableExtra::column_spec(2, width = "10cm")
 ```
@@ -367,45 +372,100 @@ tribble(
 - **Balanceo**: no aplica (regresión). La asimetría del gasto no se corrige recortando: se usa una
   pérdida adecuada (Tweedie).
 
-## 5 · Random forest: baseline y ajustado
+## 5 · Todos los modelos probados, con sus KPI
+
+\setlength{\tabcolsep}{4pt}
+
+```{r resumen-modelos}
+base <- tibble(ID = sl_o$ID, real = sl_y, fold = sl_f)
+p_de <- function(oof, col = "pred") oof[[col]][match(base$ID, oof$ID)]
+nulo <- sapply(seq_along(base$real), \(i) mean(base$real[base$fold != base$fold[i]]))
+corte <- quantile(base$real, 0.95)
+modelos <- list(
+  "Modelo nulo (media)"       = list(p = nulo),
+  "RF por defecto (baseline)" = list(p = p_de(vb$oof), tr = v_r(vb, "in_sample"), kg = pub[["baseline"]]),
+  "RF ajustado"               = list(p = p_de(vr$oof), tr = v_r(vr, "in_sample"), kg = pub[["rf"]], anterior = TRUE),
+  "GLM penalizado"            = list(p = sl_o$glm),
+  "GAM Tweedie"               = list(p = sl_o$gam),
+  "SVR gaussiano"             = list(p = sl_o$svr),
+  "kNN"                       = list(p = sl_o$knn),
+  "XGB error cuadrático"      = list(p = sl_o$xgb_cuadratico, kg = pub[["ec"]], anterior = TRUE),
+  "XGB Tweedie sin monotonía" = list(p = p_de(xg_oof), kg = pub[["tweedie"]], anterior = TRUE),
+  "XGBoost ganador"           = list(p = p_de(vx$oof), tr = v_r(vx, "in_sample"), kg = pub[["final_dist"]]),
+  "SuperLearner"              = list(p = sl_pred, kg = pub[["sl_dist"]])
+)
+imap(modelos, \(m, n) {
+  k <- kpis(base$real, m$p)
+  caro <- base$real >= corte
+  tibble(Modelo = n,
+         `RMSE train` = if (is.null(m$tr)) "—" else num(m$tr, 1),
+         `RMSE CV` = num(k[["rmse"]], 1), MAE = num(k[["mae"]], 1), MAPE = paste(num(k[["mape"]], 1), "%"),
+         `R²` = num(if (abs(k[["r2"]]) < 0.0005) 0 else k[["r2"]], 3),
+         Sesgo = num(if (abs(k[["me"]]) < 0.05) 0 else k[["me"]], 1),
+         `RMSE 5 % caro` = num(rmse(base$real[caro], m$p[caro]), 0),
+         Kaggle = if (is.null(m$kg)) "—" else paste0(num(m$kg, 2), if (isTRUE(m$anterior)) "*" else ""))
+}) |>
+  list_rbind() |>
+  tabla(align = "lrrrrrrrr", size = 8.5, escala = TRUE) |>
+  kableExtra::row_spec(10, bold = TRUE) |>
+  kableExtra::row_spec(11, italic = TRUE, color = "azul")
+```
+
+\scriptsize
+En negrita, el modelo ganador (mejor nota de Kaggle); en azul, el SuperLearner (mejor puntuación
+interna). KPIs de validación cruzada (test interno), con los mismos *folds*; RMSE train: con el modelo
+entrenado con todo train (solo en los modelos principales). RMSE 5 % caro: en los viajes de gasto
+real más alto (KPI de negocio). Kaggle: nota pública. \* Versión anterior del modelo, enviada antes de
+la distancia en km (su RMSE CV: random forest `r num(aj$cv_final$rmse, 1)`, sin las variables nuevas;
+XGBoost cuadrático 166,9; Tweedie 163,5).
+
+## 6 · XGBoost ganador: estrategia, predictores y parámetros
+
+```{r ganador-setup, include = FALSE}
+p <- xg$params_final
+sat <- tr |> filter(GRADO_SATISF_APLICA == "Sí")
+sat_imp <- vx$importancia |> filter(variable == "GRADO_SATISF")
+```
 
 :::::: {.columns}
-::: {.column width="50%"}
-\footnotesize
+::: {.column width="44%"}
 
-- **Estrategia**: baseline por defecto (500 árboles, `mtry` = 9) y rejilla de `mtry` × hoja mínima
-  (24 modelos) con validación cruzada; 500 árboles bastan (error OOB estable).
-- **Predictores**: los factores, tal cual (`ranger`); el log del gasto como objetivo empeora
-  (`r num(mod_rmse("log"), 1)` frente a `r num(mod_rmse("^Random Forest \\(euros"), 1)` €).
-- **Resultados**: con `mtry` = 9 las noches solo entran en 1 de cada 10 cortes; con 60 y hojas de
-  un viaje:
-
-```{r rf-kpis}
-tibble(Modelo = c("Baseline", "Ajustado"),
-       `RMSE train` = num(c(v_r(vb, "in_sample"), v_r(vr, "in_sample")), 1),
-       `RMSE OOB` = num(c(v_r(vb, "oob"), v_r(vr, "oob")), 1),
-       `RMSE CV` = num(c(v_r(vb, "cv"), v_r(vr, "cv")), 1),
-       `R² CV` = pct(c(vb$contexto$r2, vr$contexto$r2), 1)) |>
-  tabla(align = "lrrrr", size = 8, escala = TRUE)
+```{r ganador-parametros}
+tibble(
+  `Parámetro` = c("Algoritmo", "Pérdida", "Profundidad", "Peso mínimo de hoja", "Variables por árbol",
+                  "Viajes por árbol", "Tasa de aprendizaje", "Número de árboles", "Monotonía",
+                  "Corrección del sesgo"),
+  Valor = c("XGBoost (\\texttt{xgboost})", "Tweedie, potencia 1,2", p$max_depth, num(p$min_child_weight, 0),
+            pct(p$colsample_bytree, 0), pct(p$subsample, 0), num(p$eta, 2), num(XGB_TWEEDIE$nrounds, 0),
+            "Noches y su logaritmo", paste0("$\\times$ ", num(XGB_TWEEDIE$calibracion, 4)))
+) |>
+  mutate(Valor = str_replace_all(Valor, "%", "\\\\%")) |>
+  tabla(align = "ll", size = 9, escape = FALSE)
 ```
 
 :::
-::: {.column width="50%"}
+::: {.column width="56%"}
+\footnotesize
 
-```{r rf-rejilla, fig.width = 3.8, fig.height = 2.9}
-aj$rejilla |>
-  ggplot(aes(mtry, rmse_cv, colour = factor(min_node))) +
-  geom_line() + geom_point(size = 1.5) +
-  scale_x_continuous(breaks = unique(aj$rejilla$mtry)) +
-  labs(x = "mtry (variables candidatas en cada corte)", y = "RMSE CV (€)", colour = "Hoja mínima",
-       title = "Rejilla (sin las variables nuevas)") +
-  theme_minimal(base_size = 9) + theme(legend.position = "top", plot.title = element_text(size = 9))
-```
+- **Estrategia**: XGBoost Tweedie ajustado por etapas con validación cruzada, con monotonía en las
+  noches y corrección del sesgo. El mejor modelo individual: mejora al bosque en los 5 *folds*.
+- **Predictores**: las `r length(p05)` variables (factores en *one-hot*: `r num(n_ohe, 0)`
+  columnas; satisfacción $-1$ donde no se pregunta); monotonía en `NPERNOC` y `LOG_NPERNOC`;
+  objetivo en euros. Las que más pesan: distancia (`r pct(v_parte(vx, "DIST_KM"), 0)`), noches y
+  alojamiento.
+- **Código**: `r git_src("src/08_modelo_xgb.R")` (ajuste), `r git_src("src/00_funciones.R")`
+  (`XGB_TWEEDIE`) y `r git_src("src/09_valoracion.R")` (KPIs).
 
 :::
 ::::::
 
-## 5 · XGBoost (gradient boosting)
+\bclave
+**La satisfacción (`GRADO_SATISF`) no tiene sentido lógico como predictor**: se conoce después del
+viaje. Se mantiene porque mejora algo y el test la tiene; quitarla cuesta
+`r num(mean(s14$semillas$dif), 1)` € de media.
+\eclave
+
+## 6 · XGBoost ganador: ajuste por etapas
 
 :::::: {.columns}
 ::: {.column width="37%"}
@@ -436,7 +496,7 @@ tribble(
   "7", "Regularización", paste0("No (", num(xg$regularizacion$rmse - xg$regularizacion$rmse_antes, 1), " €)"), num(xg$regularizacion$rmse, 1),
   "8", "Corrección del sesgo", paste0("× ", num(XGB_TWEEDIE$calibracion, 4)), num(v_r(vx, "cv"), 1)
 ) |>
-  tabla(align = "cllr", size = 7, escala = TRUE)
+  tabla(align = "cllr", size = 8.5, escala = TRUE)
 ```
 
 \scriptsize
@@ -447,133 +507,7 @@ quitársela al modelo final lo empeora entre `r num(min(vc$robustez_final$mejora
 :::
 ::::::
 
-## 5 · Otros modelos del temario y SuperLearner
-
-```{r otros-modelos}
-sl_rm <- function(m) num(sl_d$rmse_cv[sl_d$modelo == m], 1)
-sl_pw <- function(m) pct(sl_w[[m]], 0)
-aj_sl <- sl_r$ajuste
-tribble(
-  ~Modelo, ~`Estrategia y predictores`, ~Ajuste, ~`RMSE CV`, ~`Peso en el SL`,
-  "GLM penalizado (glmnet)", "Elastic Net con enlace log (Poisson); todas las variables, en one-hot",
-    "lambda por CV interna; alfa 0,5", sl_rm("glm"), sl_pw("glm"),
-  "GAM Tweedie (mgcv)", "Curvas suaves de noches (España y extranjero), personas, edad y distancia; 9 categóricas",
-    "REML", sl_rm("gam"), sl_pw("gam"),
-  "SVR gaussiano (e1071)", "Log del gasto; 16 variables (categóricas en 0/1, numéricas estandarizadas)",
-    paste0("coste ", sl_r$svr_coste, " (de 1 a 100)"), sl_rm("svr"), sl_pw("svr"),
-  "kNN", "Las mismas 16 variables; media de los k viajes más parecidos",
-    paste0("k = ", sl_r$knn_k, " (de 10 a 40)"), sl_rm("knn"), sl_pw("knn"),
-  "SuperLearner", "Media ponderada de los 7 modelos",
-    "Pesos NNLS; CV anidada", num(sl_mx$rmse_cv, 1), "—"
-) |>
-  tabla(align = "lllrr", size = 7) |>
-  kableExtra::column_spec(1, width = "2.6cm") |>
-  kableExtra::column_spec(2, width = "5.4cm") |>
-  kableExtra::column_spec(3, width = "2.4cm") |>
-  kableExtra::row_spec(5, bold = TRUE)
-```
-
-\bclave
-**SuperLearner, la mejor puntuación interna** (`r num(sl_mx$rmse_cv, 1)` €): una media solo
-mejora al mejor modelo si **se equivocan en viajes distintos**. Pesos:
-`r paste(paste0(sl_corto[names(sl_con_peso)], " ", pct(sl_con_peso, 0)), collapse = ", ")`. Baja el
-RMSE `r num(sl_mx$mejora, 1)` €, pero solo en `r sl_mx$folds_mejora` de 5 *folds*: no es el modelo
-final, sino el segundo envío final (sección 6).
-\eclave
-
-## 5 · Resumen: todos los modelos con los KPI
-
-```{r resumen-modelos}
-base <- tibble(ID = sl_o$ID, real = sl_y, fold = sl_f)
-p_de <- function(oof, col = "pred") oof[[col]][match(base$ID, oof$ID)]
-nulo <- sapply(seq_along(base$real), \(i) mean(base$real[base$fold != base$fold[i]]))
-corte <- quantile(base$real, 0.95)
-modelos <- list(
-  "Modelo nulo (media)"           = list(p = nulo, fam = "—"),
-  "Random forest por defecto"      = list(p = p_de(vb$oof), fam = "Bagging", tr = v_r(vb, "in_sample"), kg = pub[["baseline"]]),
-  "Random forest ajustado"         = list(p = p_de(vr$oof), fam = "Bagging", tr = v_r(vr, "in_sample"),
-                                          kg = pub[["rf"]], anterior = TRUE),
-  "GLM penalizado"                 = list(p = sl_o$glm, fam = "Lineal"),
-  "GAM Tweedie"                    = list(p = sl_o$gam, fam = "Aditivo"),
-  "SVR (kernel gaussiano)"         = list(p = sl_o$svr, fam = "Kernel"),
-  "kNN"                            = list(p = sl_o$knn, fam = "Vecinos"),
-  "XGBoost error cuadrático"       = list(p = sl_o$xgb_cuadratico, fam = "Boosting", kg = pub[["ec"]], anterior = TRUE),
-  "XGBoost Tweedie sin restricción" = list(p = p_de(xg_oof), fam = "Boosting", kg = pub[["tweedie"]], anterior = TRUE),
-  "XGBoost ganador"                = list(p = p_de(vx$oof), fam = "Boosting", tr = v_r(vx, "in_sample"), kg = pub[["final_dist"]]),
-  "SuperLearner"                   = list(p = sl_pred, fam = "Combinación", kg = pub[["sl_dist"]])
-)
-imap(modelos, \(m, n) {
-  k <- kpis(base$real, m$p)
-  caro <- base$real >= corte
-  tibble(Modelo = n, Familia = m$fam,
-         `RMSE train` = if (is.null(m$tr)) "—" else num(m$tr, 1),
-         `RMSE CV` = num(k[["rmse"]], 1), MAE = num(k[["mae"]], 1), MAPE = paste(num(k[["mape"]], 1), "%"),
-         `R²` = num(if (abs(k[["r2"]]) < 0.0005) 0 else k[["r2"]], 3),
-         Sesgo = num(if (abs(k[["me"]]) < 0.05) 0 else k[["me"]], 1),
-         `RMSE 5 % caro` = num(rmse(base$real[caro], m$p[caro]), 0),
-         Kaggle = if (is.null(m$kg)) "—" else paste0(num(m$kg, 2), if (isTRUE(m$anterior)) "*" else ""))
-}) |>
-  list_rbind() |>
-  tabla(align = "llrrrrrrrr", size = 7, escala = TRUE) |>
-  kableExtra::row_spec(10, bold = TRUE) |>
-  kableExtra::row_spec(11, italic = TRUE, color = "azul")
-```
-
-\scriptsize
-En negrita, el modelo ganador (mejor nota de Kaggle); en azul, el SuperLearner (mejor puntuación
-interna). KPIs de validación cruzada (test interno), con los mismos *folds*; RMSE train: con el modelo
-entrenado con todo train (solo en los modelos principales). RMSE 5 % caro: en los viajes de gasto
-real más alto (KPI de negocio). Kaggle: nota pública. \* Versión anterior del modelo, enviada antes de
-la distancia en km (su RMSE CV: random forest `r num(aj$cv_final$rmse, 1)`, sin las variables nuevas;
-XGBoost cuadrático 166,9; Tweedie 163,5).
-
-## 6 · Modelo ganador: estrategia, predictores y parámetros
-
-```{r ganador-setup, include = FALSE}
-p <- xg$params_final
-sat <- tr |> filter(GRADO_SATISF_APLICA == "Sí")
-sat_imp <- vx$importancia |> filter(variable == "GRADO_SATISF")
-```
-
-:::::: {.columns}
-::: {.column width="44%"}
-
-```{r ganador-parametros}
-tibble(
-  `Parámetro` = c("Algoritmo", "Pérdida", "Profundidad", "Peso mínimo de hoja", "Variables por árbol",
-                  "Viajes por árbol", "Tasa de aprendizaje", "Número de árboles", "Monotonía",
-                  "Corrección del sesgo"),
-  Valor = c("XGBoost (\\texttt{xgboost})", "Tweedie, potencia 1,2", p$max_depth, num(p$min_child_weight, 0),
-            pct(p$colsample_bytree, 0), pct(p$subsample, 0), num(p$eta, 2), num(XGB_TWEEDIE$nrounds, 0),
-            "Noches y su logaritmo", paste0("$\\times$ ", num(XGB_TWEEDIE$calibracion, 4)))
-) |>
-  mutate(Valor = str_replace_all(Valor, "%", "\\\\%")) |>
-  tabla(align = "ll", size = 8, escape = FALSE)
-```
-
-:::
-::: {.column width="56%"}
-\footnotesize
-
-- **Estrategia**: XGBoost Tweedie ajustado por etapas con validación cruzada, con monotonía en las
-  noches y corrección del sesgo. El mejor modelo individual: mejora al bosque en los 5 *folds*.
-- **Predictores**: las `r length(p05)` variables (factores en *one-hot*: `r num(n_ohe, 0)`
-  columnas; satisfacción $-1$ donde no se pregunta); monotonía en `NPERNOC` y `LOG_NPERNOC`;
-  objetivo en euros. Las que más pesan: distancia (`r pct(v_parte(vx, "DIST_KM"), 0)`), noches y
-  alojamiento.
-- **Código**: `r git_src("src/08_modelo_xgb.R")` (ajuste), `r git_src("src/00_funciones.R")`
-  (`XGB_TWEEDIE`) y `r git_src("src/09_valoracion.R")` (KPIs).
-
-:::
-::::::
-
-\bclave
-**La satisfacción (`GRADO_SATISF`) no tiene sentido lógico como predictor**: se conoce después del
-viaje. Se mantiene porque mejora algo y el test la tiene; quitarla cuesta
-`r num(mean(s14$semillas$dif), 1)` € de media.
-\eclave
-
-## 6 · Modelo ganador: ajuste (fitting) y estabilidad
+## 6 · XGBoost ganador: número de árboles y estabilidad
 
 ```{r ajuste-setup, include = FALSE}
 cv15 <- leer("15_resultados.rds")
@@ -607,7 +541,7 @@ gridExtra::grid.arrange(p_curvas, p_zoom, ncol = 2)
 ```
 
 \bclave
-**Ajuste (*fitting/tuning*)**: los hiperparámetros, por etapas con validación cruzada (sección 5);
+**Ajuste (*fitting/tuning*)**: los hiperparámetros, por etapas con validación cruzada (diapositiva anterior);
 el número de árboles, en el mínimo de la curva (`r num(cv15$minimo, 0)`). Con más árboles, el error en
 train sigue bajando y el de validación cruzada sube: el modelo empezaría a ajustar ruido.
 **Estabilidad**: con 4 semillas, entre `r num(min(rob$rmse_mono), 1)` y `r num(max(rob$rmse_mono), 1)` €;
@@ -615,7 +549,7 @@ sin la restricción de monotonía, entre `r num(min(rob$mejora), 1)` y `r num(ma
 con todas. Curva: `r git_src("src/15_curva_modelo_final.R")`.
 \eclave
 
-## 6 · Modelo ganador: resultados y sobreajuste
+## 6 · XGBoost ganador: resultados y sobreajuste
 
 ```{r ganador-resultados-setup, include = FALSE}
 k_tr <- v_k(vx, "train"); k_cv <- v_k(vx, "oof")
@@ -633,7 +567,7 @@ fk <- function(k) c(num(k[["rmse"]], 1), num(k[["mae"]], 1), paste(num(k[["mape"
                     num(k[["r2"]], 3), num(if (abs(k[["me"]]) < 0.05) 0 else k[["me"]], 1))
 tibble(KPI = c("RMSE (€)", "MAE (€)", "MAPE", "R²", "Sesgo (€)"),
        `Train` = fk(k_tr), `Test interno (CV)` = fk(k_cv)) |>
-  tabla(align = "lrr", size = 8)
+  tabla(align = "lrr", size = 9)
 ```
 
 \small
@@ -671,7 +605,84 @@ ggplot(sa, aes(rmse_train, rmse_cv)) +
 predicen peor (infraajuste). Se eligió el mínimo del error en test interno, no de la diferencia.
 \eclave
 
-## 6 · El ganador frente al SuperLearner (mejor puntuación interna)
+## 6 · XGBoost ganador: dónde acierta y dónde falla
+
+```{r ganador-tramos, fig.width = 8.2, fig.height = 3}
+v_tramos_fig(vx)
+```
+
+\bclave
+Acierta bien los viajes normales: la mitad, con menos de `r num(vx$contexto$abs_q[["50%"]], 0)` € de
+error. El límite está en el 5 % más caro: concentra el **`r pct(caro_x$parte_error, 0)` del error
+cuadrático** y se predice `r num(caro_x$error_medio, 0)` € por debajo de media. En su mayor parte no
+lo explica ninguna variable: dos viajes iguales en la encuesta pueden gastar 1.000 y 4.000 €.
+\eclave
+
+## 6 · XGBoost ganador: qué ha aprendido
+
+```{r ganador-pdp, fig.width = 9, fig.height = 3.2}
+pd_n <- pd$noches$parcial |> filter(grupo == "Todos los viajes")
+p_imp <- v_importancia(vx, "ganancia") + theme_minimal(base_size = 8) +
+  theme(legend.position = "top") + labs(title = "Importancia (ganancia)")
+p_noches <- ggplot(pd_n, aes(valor, pred)) +
+  geom_line(colour = "steelblue", linewidth = 1.2) +
+  scale_y_continuous(labels = \(x) num(x, 0)) +
+  labs(x = "Noches", y = "Gasto previsto medio (€)", title = "Dependencia parcial: noches") +
+  theme_minimal(base_size = 8)
+p_destino <- pd$region |>
+  mutate(valor = fct_reorder(valor, pred)) |>
+  ggplot(aes(pred, valor)) +
+  geom_col(fill = "steelblue", width = 0.7) +
+  geom_point(aes(x = gasto_medio_real), colour = "firebrick", size = 1.2) +
+  scale_x_continuous(labels = \(x) num(x, 0), expand = expansion(mult = c(0, 0.05))) +
+  labs(x = "Gasto previsto medio (€)", y = NULL, title = "Dependencia parcial: destino") +
+  theme_minimal(base_size = 7)
+gridExtra::grid.arrange(p_imp, p_noches, p_destino, ncol = 3, widths = c(1.15, 0.9, 1.1))
+```
+
+\footnotesize
+
+- **Importancia**: la escala del viaje (distancia, noches y alojamiento);
+  `r sum(head(vx$importancia$nueva, 10))` de las 10 primeras variables son creadas (en naranja).
+- **Dependencia parcial** (los mismos viajes, cambiando solo una variable): el gasto sube deprisa
+  la primera semana y nunca baja con más noches; las islas son el destino más caro, sobre todo por la
+  distancia (punto rojo: gasto real medio de los que fueron).
+
+## 6 · La alternativa: el SuperLearner (mejor puntuación interna)
+
+```{r otros-modelos}
+sl_rm <- function(m) num(sl_d$rmse_cv[sl_d$modelo == m], 1)
+sl_pw <- function(m) pct(sl_w[[m]], 0)
+aj_sl <- sl_r$ajuste
+tribble(
+  ~Modelo, ~`Estrategia y predictores`, ~Ajuste, ~`RMSE CV`, ~`Peso en el SL`,
+  "GLM penalizado (glmnet)", "Elastic Net con enlace log (Poisson); todas las variables, en one-hot",
+    "lambda por CV interna; alfa 0,5", sl_rm("glm"), sl_pw("glm"),
+  "GAM Tweedie (mgcv)", "Curvas suaves de noches (España y extranjero), personas, edad y distancia; 9 categóricas",
+    "REML", sl_rm("gam"), sl_pw("gam"),
+  "SVR gaussiano (e1071)", "Log del gasto; 16 variables (categóricas en 0/1, numéricas estandarizadas)",
+    paste0("coste ", sl_r$svr_coste, " (de 1 a 100)"), sl_rm("svr"), sl_pw("svr"),
+  "kNN", "Las mismas 16 variables; media de los k viajes más parecidos",
+    paste0("k = ", sl_r$knn_k, " (de 10 a 40)"), sl_rm("knn"), sl_pw("knn"),
+  "SuperLearner", "Media ponderada de los 7 modelos",
+    "Pesos NNLS; CV anidada", num(sl_mx$rmse_cv, 1), "—"
+) |>
+  tabla(align = "lllrr", size = 8, escala = TRUE) |>
+  kableExtra::column_spec(1, width = "2.6cm") |>
+  kableExtra::column_spec(2, width = "5.2cm") |>
+  kableExtra::column_spec(3, width = "2.4cm") |>
+  kableExtra::row_spec(5, bold = TRUE)
+```
+
+\bclave
+**SuperLearner, la mejor puntuación interna** (`r num(sl_mx$rmse_cv, 1)` €): una media solo
+mejora al mejor modelo si **se equivocan en viajes distintos**. Pesos:
+`r paste(paste0(sl_corto[names(sl_con_peso)], " ", pct(sl_con_peso, 0)), collapse = ", ")`. Baja el
+RMSE `r num(sl_mx$mejora, 1)` €, pero solo en `r sl_mx$folds_mejora` de 5 *folds*: no es el modelo
+final, sino el segundo envío final (siguiente diapositiva).
+\eclave
+
+## 6 · XGBoost ganador frente al SuperLearner
 
 ```{r frente-setup, include = FALSE}
 sl_gr <- split(seq_along(sl_y), grupos$grupo_dup[match(sl_o$ID, grupos$ID)])
@@ -713,49 +724,6 @@ tribble(
 la regla fijada de antemano: **el XGBoost es el modelo final**; el SuperLearner, el segundo envío
 (Kaggle cuenta el mejor de los dos).
 \eclave
-
-## 6 · Modelo ganador: dónde acierta y dónde falla
-
-```{r ganador-tramos, fig.width = 8.2, fig.height = 3}
-v_tramos_fig(vx)
-```
-
-\bclave
-Acierta bien los viajes normales: la mitad, con menos de `r num(vx$contexto$abs_q[["50%"]], 0)` € de
-error. El límite está en el 5 % más caro: concentra el **`r pct(caro_x$parte_error, 0)` del error
-cuadrático** y se predice `r num(caro_x$error_medio, 0)` € por debajo de media. En su mayor parte no
-lo explica ninguna variable: dos viajes iguales en la encuesta pueden gastar 1.000 y 4.000 €.
-\eclave
-
-## 6 · Modelo ganador: qué ha aprendido
-
-```{r ganador-pdp, fig.width = 9, fig.height = 3.2}
-pd_n <- pd$noches$parcial |> filter(grupo == "Todos los viajes")
-p_imp <- v_importancia(vx, "ganancia") + theme_minimal(base_size = 8) +
-  theme(legend.position = "top") + labs(title = "Importancia (ganancia)")
-p_noches <- ggplot(pd_n, aes(valor, pred)) +
-  geom_line(colour = "steelblue", linewidth = 1.2) +
-  scale_y_continuous(labels = \(x) num(x, 0)) +
-  labs(x = "Noches", y = "Gasto previsto medio (€)", title = "Dependencia parcial: noches") +
-  theme_minimal(base_size = 8)
-p_destino <- pd$region |>
-  mutate(valor = fct_reorder(valor, pred)) |>
-  ggplot(aes(pred, valor)) +
-  geom_col(fill = "steelblue", width = 0.7) +
-  geom_point(aes(x = gasto_medio_real), colour = "firebrick", size = 1.2) +
-  scale_x_continuous(labels = \(x) num(x, 0), expand = expansion(mult = c(0, 0.05))) +
-  labs(x = "Gasto previsto medio (€)", y = NULL, title = "Dependencia parcial: destino") +
-  theme_minimal(base_size = 7)
-gridExtra::grid.arrange(p_imp, p_noches, p_destino, ncol = 3, widths = c(1.15, 0.9, 1.1))
-```
-
-\footnotesize
-
-- **Importancia**: la escala del viaje (distancia, noches y alojamiento);
-  `r sum(head(vx$importancia$nueva, 10))` de las 10 primeras variables son creadas (en naranja).
-- **Dependencia parcial** (los mismos viajes, cambiando solo una variable): el gasto sube deprisa
-  la primera semana y nunca baja con más noches; las islas son el destino más caro, sobre todo por la
-  distancia (punto rojo: gasto real medio de los que fueron).
 
 ## Conclusiones
 
@@ -813,6 +781,44 @@ clasificación pública (2.º de 5). El SuperLearner, con la mejor puntuación i
 ::::::
 
 # Anexo
+
+## Anexo · Random forest: baseline y ajustado
+
+:::::: {.columns}
+::: {.column width="50%"}
+\footnotesize
+
+- **Estrategia**: baseline por defecto (500 árboles, `mtry` = 9) y rejilla de `mtry` × hoja mínima
+  (24 modelos) con validación cruzada; 500 árboles bastan (error OOB estable).
+- **Predictores**: los factores, tal cual (`ranger`); el log del gasto como objetivo empeora
+  (`r num(mod_rmse("log"), 1)` frente a `r num(mod_rmse("^Random Forest \\(euros"), 1)` €).
+- **Resultados**: con `mtry` = 9 las noches solo entran en 1 de cada 10 cortes; con 60 y hojas de
+  un viaje:
+
+```{r rf-kpis}
+tibble(Modelo = c("Baseline", "Ajustado"),
+       `RMSE train` = num(c(v_r(vb, "in_sample"), v_r(vr, "in_sample")), 1),
+       `RMSE OOB` = num(c(v_r(vb, "oob"), v_r(vr, "oob")), 1),
+       `RMSE CV` = num(c(v_r(vb, "cv"), v_r(vr, "cv")), 1),
+       `R² CV` = pct(c(vb$contexto$r2, vr$contexto$r2), 1)) |>
+  tabla(align = "lrrrr", size = 9, escala = TRUE)
+```
+
+:::
+::: {.column width="50%"}
+
+```{r rf-rejilla, fig.width = 3.8, fig.height = 2.9}
+aj$rejilla |>
+  ggplot(aes(mtry, rmse_cv, colour = factor(min_node))) +
+  geom_line() + geom_point(size = 1.5) +
+  scale_x_continuous(breaks = unique(aj$rejilla$mtry)) +
+  labs(x = "mtry (variables candidatas en cada corte)", y = "RMSE CV (€)", colour = "Hoja mínima",
+       title = "Rejilla (sin las variables nuevas)") +
+  theme_minimal(base_size = 9) + theme(legend.position = "top", plot.title = element_text(size = 9))
+```
+
+:::
+::::::
 
 ## Anexo · Lo que aportó cada paso
 
@@ -990,7 +996,7 @@ ver viajes caros reales y los prediga muy por debajo; ponderar con Huber queda d
 s14$semillas |>
   transmute(Semilla = semilla, `Con ella (€)` = num(con, 2), `Sin ella (€)` = num(sin, 2),
             `Diferencia (€)` = num(dif, 2)) |>
-  tabla(align = "rrrr", size = 8)
+  tabla(align = "rrrr", size = 9)
 ```
 
 \scriptsize
