@@ -473,10 +473,11 @@ tribble(
 ```
 
 \bclave
-**SuperLearner**: una media solo mejora al mejor modelo si **se equivocan en viajes distintos**.
-Pesos: `r paste(paste0(sl_corto[names(sl_con_peso)], " ", pct(sl_con_peso, 0)), collapse = ", ")`.
-Baja el RMSE `r num(sl_mx$mejora, 1)` €, pero solo en `r sl_mx$folds_mejora` de 5 *folds* →
-**no se adopta** (regla fijada antes: más de 1 € y al menos 4 *folds*).
+**SuperLearner, la mejor puntuación interna** (`r num(sl_mx$rmse_cv, 1)` €): una media solo
+mejora al mejor modelo si **se equivocan en viajes distintos**. Pesos:
+`r paste(paste0(sl_corto[names(sl_con_peso)], " ", pct(sl_con_peso, 0)), collapse = ", ")`. Baja el
+RMSE `r num(sl_mx$mejora, 1)` €, pero solo en `r sl_mx$folds_mejora` de 5 *folds*: no es el modelo
+final, sino el segundo envío final (sección 6).
 \eclave
 
 ## 5 · Resumen: todos los modelos con los KPI
@@ -513,11 +514,13 @@ imap(modelos, \(m, n) {
 }) |>
   list_rbind() |>
   tabla(align = "llrrrrrrrr", size = 7, escala = TRUE) |>
-  kableExtra::row_spec(10, bold = TRUE)
+  kableExtra::row_spec(10, bold = TRUE) |>
+  kableExtra::row_spec(11, italic = TRUE, color = "azul")
 ```
 
 \scriptsize
-KPIs de validación cruzada (test interno), con los mismos *folds*; RMSE train: con el modelo
+En negrita, el modelo ganador (mejor nota de Kaggle); en azul, el SuperLearner (mejor puntuación
+interna). KPIs de validación cruzada (test interno), con los mismos *folds*; RMSE train: con el modelo
 entrenado con todo train (solo en los modelos principales). RMSE 5 % caro: en los viajes de gasto
 real más alto (KPI de negocio). Kaggle: nota pública. \* Versión anterior del modelo, enviada antes de
 la distancia en km (su RMSE CV: random forest `r num(aj$cv_final$rmse, 1)`, sin las variables nuevas;
@@ -667,6 +670,70 @@ ggplot(sa, aes(rmse_train, rmse_cv)) +
 predicen peor (infraajuste). Se eligió el mínimo del error en test interno, no de la diferencia.
 \eclave
 
+## 6 · El ganador frente al SuperLearner (mejor puntuación interna)
+
+```{r frente-setup, include = FALSE}
+sl_gr <- split(seq_along(sl_y), grupos$grupo_dup[match(sl_o$ID, grupos$ID)])
+set.seed(SEMILLA)
+sl_bt <- replicate(2000, {
+  i <- unlist(sl_gr[sample.int(length(sl_gr), replace = TRUE)], use.names = FALSE)
+  rmse(sl_y[i], sl_pred[i]) - rmse(sl_y[i], sl_Z[i, "xgb"])
+})
+sl_ic <- quantile(sl_bt, c(0.025, 0.975))
+pct_tex <- function(x, d = 0) str_replace(pct(x, d), "%", "\\\\%")
+```
+
+:::::: {.columns}
+::: {.column width="58%"}
+\setlength{\tabcolsep}{3pt}
+
+```{r frente-tabla}
+tribble(
+  ~` `, ~`XGBoost (ganador)`, ~SuperLearner,
+  "RMSE validación cruzada", paste(num(v_r(vx, "cv"), 1), "€"),
+    paste0("\\textbf{", num(sl_mx$rmse_cv, 1), " €}"),
+  "\\emph{Folds} en que gana", paste(5 - sl_mx$folds_mejora, "de 5"), paste(sl_mx$folds_mejora, "de 5"),
+  "\\emph{Bootstrap}", "—",
+    paste0("Gana el ", pct_tex(mean(sl_bt < 0)), "; IC 95 \\%: de ", num(sl_ic[1], 1), " a ",
+           if (sl_ic[2] > 0) "+" else "", num(sl_ic[2], 1), " €"),
+  "Kaggle (pública)", paste0("\\textbf{", num(pub[["final_dist"]], 2), " €}"), paste(num(pub[["sl_dist"]], 2), "€"),
+  "Monotonía (noches)", "Garantizada", "No garantizada",
+  "Interpretación", "Importancia y dependencia parcial", "Media de 4 modelos",
+  "Envío final", "Modelo final", "Segundo envío"
+) |>
+  tabla(align = "lll", size = 7.5, escape = FALSE) |>
+  kableExtra::column_spec(1, width = "2.4cm") |>
+  kableExtra::column_spec(2, width = "2.1cm") |>
+  kableExtra::column_spec(3, width = "2.8cm")
+```
+
+:::
+::: {.column width="42%"}
+
+```{r frente-folds, fig.width = 3.3, fig.height = 2.7}
+tibble(fold = factor(1:5), XGBoost = sl_pfx, SuperLearner = sl_pf) |>
+  ggplot(aes(y = fold)) +
+  geom_segment(aes(x = XGBoost, xend = SuperLearner, yend = fold), colour = "grey70",
+               arrow = arrow(length = unit(1.5, "mm"))) +
+  geom_point(aes(x = XGBoost, colour = "XGBoost ganador"), size = 2.3) +
+  geom_point(aes(x = SuperLearner, colour = "SuperLearner"), size = 2.3) +
+  scale_colour_manual(values = c("XGBoost ganador" = "grey45", "SuperLearner" = "steelblue")) +
+  labs(x = "RMSE de cada fold (€)", y = "Fold", colour = NULL, title = "Fold a fold") +
+  theme_minimal(base_size = 9) +
+  theme(legend.position = "top", panel.grid.minor = element_blank(), plot.title = element_text(size = 9))
+```
+
+:::
+::::::
+
+\bclave
+**El SuperLearner tiene la mejor puntuación interna** (`r num(sl_mx$mejora, 1)` € menos), pero su
+ventaja no es consistente: gana en `r sl_mx$folds_mejora` *folds* y pierde en
+`r 5 - sl_mx$folds_mejora`, y su intervalo incluye el 0. No cumple la regla fijada de antemano (más
+de 1 € y al menos 4 *folds*): **el XGBoost es el modelo final y el SuperLearner, el segundo envío**
+(Kaggle cuenta el mejor de los dos).
+\eclave
+
 ## 6 · Modelo ganador: dónde acierta y dónde falla
 
 ```{r ganador-tramos, fig.width = 8.2, fig.height = 3}
@@ -716,7 +783,8 @@ gridExtra::grid.arrange(p_imp, p_noches, p_destino, ncol = 3, widths = c(1.15, 0
 **Modelo ganador: XGBoost Tweedie monótono y corregido.** `r num(v_r(vx, "cv"), 1)` € de RMSE en
 validación cruzada (R² del `r pct(vx$contexto$r2, 0)`), frente a `r num(v_r(vb, "cv"), 1)` € del
 baseline y `r num(val$rmse_nulo, 0)` € de predecir la media; `r num(pub[["final_dist"]], 2)` € en la
-clasificación pública (2.º de 5).
+clasificación pública (2.º de 5). El SuperLearner, con la mejor puntuación interna
+(`r num(sl_mx$rmse_cv, 1)` €), es el segundo envío final.
 \eclave
 
 \small
@@ -727,8 +795,8 @@ clasificación pública (2.º de 5).
   `r pct(caro_x$parte_error, 0)` del error y no lo explica ninguna variable de la encuesta.
 - **La validación cruzada por grupos permite decidir y defender cada paso**; la nota pública, con
   755 viajes, solo comprueba que todo funciona.
-- **No todo lo razonable mejora** (SuperLearner, regularización, tarifas medias)... **ni todo lo que
-  mejora tiene sentido** (la satisfacción).
+- **No todo lo razonable mejora** (regularización, tarifas medias, plantilla robusta), **ni todo lo
+  que mejora es consistente** (el SuperLearner) **ni tiene sentido** (la satisfacción).
 
 ## Referencias y declaración del uso de la IA
 
