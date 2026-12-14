@@ -473,13 +473,14 @@ corte <- quantile(base$real, 0.95)
 modelos <- list(
   "Modelo nulo (media)"           = list(p = nulo, fam = "—"),
   "Random forest por defecto"      = list(p = p_de(vb$oof), fam = "Bagging", tr = v_r(vb, "in_sample"), kg = pub[["baseline"]]),
-  "Random forest ajustado"         = list(p = p_de(vr$oof), fam = "Bagging", tr = v_r(vr, "in_sample")),
+  "Random forest ajustado"         = list(p = p_de(vr$oof), fam = "Bagging", tr = v_r(vr, "in_sample"),
+                                          kg = pub[["rf"]], anterior = TRUE),
   "GLM penalizado"                 = list(p = sl_o$glm, fam = "Lineal"),
   "GAM Tweedie"                    = list(p = sl_o$gam, fam = "Aditivo"),
   "SVR (kernel gaussiano)"         = list(p = sl_o$svr, fam = "Kernel"),
   "kNN"                            = list(p = sl_o$knn, fam = "Vecinos"),
-  "XGBoost error cuadrático"       = list(p = sl_o$xgb_cuadratico, fam = "Boosting"),
-  "XGBoost Tweedie sin restricción" = list(p = p_de(xg_oof), fam = "Boosting"),
+  "XGBoost error cuadrático"       = list(p = sl_o$xgb_cuadratico, fam = "Boosting", kg = pub[["ec"]], anterior = TRUE),
+  "XGBoost Tweedie sin restricción" = list(p = p_de(xg_oof), fam = "Boosting", kg = pub[["tweedie"]], anterior = TRUE),
   "XGBoost ganador"                = list(p = p_de(vx$oof), fam = "Boosting", tr = v_r(vx, "in_sample"), kg = pub[["final_dist"]]),
   "SuperLearner"                   = list(p = sl_pred, fam = "Combinación", kg = pub[["sl_dist"]])
 )
@@ -492,7 +493,7 @@ imap(modelos, \(m, n) {
          `R²` = num(if (abs(k[["r2"]]) < 0.0005) 0 else k[["r2"]], 3),
          Sesgo = num(if (abs(k[["me"]]) < 0.05) 0 else k[["me"]], 1),
          `RMSE 5 % caro` = num(rmse(base$real[caro], m$p[caro]), 0),
-         Kaggle = if (is.null(m$kg)) "—" else num(m$kg, 2))
+         Kaggle = if (is.null(m$kg)) "—" else paste0(num(m$kg, 2), if (isTRUE(m$anterior)) "*" else ""))
 }) |>
   list_rbind() |>
   tabla(align = "llrrrrrrrr", size = 7, escala = TRUE) |>
@@ -501,8 +502,10 @@ imap(modelos, \(m, n) {
 
 \scriptsize
 KPIs de validación cruzada (test interno), con los mismos *folds*; RMSE train: con el modelo
-entrenado con todo train (solo en los modelos principales). Kaggle: nota pública del envío de ese
-mismo modelo. RMSE 5 % caro: en los viajes de gasto real más alto (KPI de negocio).
+entrenado con todo train (solo en los modelos principales). RMSE 5 % caro: en los viajes de gasto
+real más alto (KPI de negocio). Kaggle: nota pública. \* Versión anterior del modelo, enviada antes de
+la distancia en km (su RMSE CV: random forest `r num(aj$cv_final$rmse, 1)`, sin las variables nuevas;
+XGBoost cuadrático 166,9; Tweedie 163,5).
 
 ## 6 · Modelo ganador: estrategia, predictores y parámetros
 
