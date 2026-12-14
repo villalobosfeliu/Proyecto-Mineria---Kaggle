@@ -179,19 +179,20 @@ lim_opt <- mod_rmse("^Random Forest \\(euros") - mod_rmse("sin agrupar")
 ```
 
 :::::: {.columns}
-::: {.column width="44%"}
+::: {.column width="51%"}
 \small
 
-- **Estrategia**: separar «no aplica» de «falta»: 14 reglas pasan los NA estructurales a
-  «No aplica» (`LOW_COST` solo si se viaja en avión).
-- **Resultado**: NA reales en un `r pct(mean(rowSums(mis_na) > 0), 1)` de los viajes. Little:
-  p = `r num(mis_res$little$p.value, 4)`; dependen del motivo → **MAR**.
-- **Decisión: missForest**, coherente y el más preciso.
-- **Duplicados**: `r lim_ngr` grupos idénticos. **Se mantienen** (el test también los tiene), con
+- **Estrategias**: 14 reglas separan «no aplica» de «falta»; 5 métodos de imputación, comparados
+  ocultando datos conocidos.
+- **Resultados**: NA reales en el `r pct(mean(rowSums(mis_na) > 0), 1)` de los viajes; Little
+  p = `r num(mis_res$little$p.value, 4)` y dependen del motivo → **MAR**; kNN, MIMMI y MICE imputan
+  valores imposibles.
+- **Decisiones**: **missForest**, coherente y el más preciso.
+- **Duplicados**: `r lim_ngr` grupos idénticos; **se mantienen** (también en el test), con
   ***folds* por grupos** (si no, el RMSE sale `r num(lim_opt, 1)` € optimista).
 
 :::
-::: {.column width="56%"}
+::: {.column width="49%"}
 
 ```{r perdidos-tabla}
 mis_res$precision |>
@@ -206,8 +207,8 @@ mis_res$precision |>
 ```
 
 \scriptsize
-Error de imputación: error equilibrado en las actividades, imputando datos ocultados a propósito.
-El RMSE del modelo apenas cambia entre métodos: se elige por la calidad de la imputación.
+Error de imputación: error equilibrado en las actividades (0,5 = azar), imputando datos ocultados a
+propósito. El RMSE del modelo apenas cambia entre métodos: se elige por la calidad de la imputación.
 
 :::
 ::::::
@@ -221,24 +222,37 @@ eda_rho  <- cor(eda_tr$NPERNOC, eda_tr$GASTOFI_TOTAL, method = "spearman")
 ```
 
 :::::: {.columns}
-::: {.column width="50%"}
+::: {.column width="54%"}
+\footnotesize
 
-```{r atipicos-tabla}
-out_res$opciones |>
-  transmute(`Tratamiento de los gastos extremos` = opcion, `RMSE CV (€)` = num(rmse_cv, 1),
-            `Diferencia (€)` = if_else(diferencia == 0, "—", num(diferencia, 1))) |>
-  tabla(align = "lrr", size = 7, escala = TRUE)
+- **Estrategias**: detección univariante (Tukey, Hampel, Rosner) y multivariante (Mahalanobis,
+  *Isolation Forest*, residuos); revisión caso a caso; 6 tratamientos probados con validación
+  cruzada (anexo).
+- **Resultados**:
+
+```{r atipicos-deteccion}
+out_res$decision |>
+  transmute(`Método` = str_replace_all(metodo, c("Tukey extremo: NPERNOC" = "Tukey (extremos): noches",
+                                                 "Tukey extremo: gasto" = "Tukey (extremos): gasto")),
+            Detectados = num(detectados, 0),
+            Causa = if_else(causa == "-", "—", causa)) |>
+  tabla(align = "lrl", size = 7, escala = TRUE)
 ```
 
 \scriptsize
-Detección: Tukey, Hampel, Rosner, Mahalanobis, *Isolation Forest* y residuos. Revisados uno a uno:
-**ningún error**. **Decisión: se quedan todos**; eliminarlos o recortarlos empeora mucho (el test
-también los tiene).
+Ningún error: raros, pero reales. Eliminar o recortar los extremos empeora
+(+`r num(out_dif("gastos extremos"), 0)` y +`r num(out_dif("winsorizado"), 0)` €); Huber,
+`r num(out_dif("Huber"), 1)` € (ruido).
+
+\footnotesize
+- **Decisiones**: **se quedan todos**.
 
 :::
-::: {.column width="50%"}
+::: {.column width="46%"}
+\footnotesize
+**AED**
 
-```{r aed-noches, fig.width = 3.8, fig.height = 2.45}
+```{r aed-noches, fig.width = 3.6, fig.height = 2.05}
 eda_tr |>
   mutate(Destino = if_else(PAISDEST == "España", "España", "Extranjero")) |>
   ggplot(aes(NPERNOC, GASTOFI_TOTAL, colour = Destino)) +
@@ -251,9 +265,11 @@ eda_tr |>
 ```
 
 \scriptsize
-**AED**: gasto muy asimétrico (mediana `r num(g$mediana, 0)` €, media `r num(g$media, 0)` €). Lo
-que más se relaciona: las **noches** (Spearman `r num(eda_rho, 2)`; crece menos que proporcional,
-pendiente `r num(eda_pend, 2)`) y el destino, el tipo de viaje, el alojamiento y el transporte.
+
+- Gasto muy asimétrico: mediana de `r num(g$mediana, 0)` €, media de `r num(g$media, 0)` €.
+- **Las noches**, lo más relacionado (Spearman `r num(eda_rho, 2)`); el gasto crece menos que
+  proporcionalmente (pendiente `r num(eda_pend, 2)`).
+- Después: destino (el extranjero gasta más), tipo de viaje, alojamiento y transporte.
 
 :::
 ::::::
@@ -283,10 +299,13 @@ fea$resumen |>
 ```
 
 \bclave
-**Estrategia**: *wrapper* con el *random forest* ajustado (cada variable por separado, mismos
-*folds*). **Decisión**: las 10 juntas bajan el RMSE de `r num(fea$rmse_ref, 1)` a
-`r num(fea$rmse_final, 1)` € en los 5 *folds*; la distancia, a `r num(v_r(vr, "cv"), 1)` €. No se
-eliminan variables a mano: los árboles seleccionan solos.
+**Estrategias**: transformaciones de las noches (log y tramos), indicadores, recuentos, frecuencia
+de la provincia y distancia, evaluadas con un *wrapper* (el *random forest* ajustado, mismos
+*folds*). El objetivo se deja en euros: su logaritmo empeora el RMSE.
+
+**Decisiones**: se quedan las 10 (de `r num(fea$rmse_ref, 1)` a `r num(fea$rmse_final, 1)` € en los
+5 *folds*) y la distancia (`r num(v_r(vr, "cv"), 1)` €). No se eliminan variables a mano: los
+árboles seleccionan solos.
 \eclave
 
 ## 3 · Base de datos preprocesada (metadatos)
@@ -841,6 +860,21 @@ tibble(
   kableExtra::column_spec(1, width = "4.4cm") |>
   kableExtra::column_spec(3, width = "6.2cm")
 ```
+
+## Anexo · Tratamientos de los gastos extremos
+
+```{r anexo-atipicos}
+out_res$opciones |>
+  transmute(`Tratamiento` = opcion, `RMSE CV (€)` = num(rmse_cv, 1),
+            `Desviación entre folds` = num(sd_folds, 1),
+            `Diferencia (€)` = if_else(diferencia == 0, "—", num(diferencia, 1))) |>
+  tabla(align = "lrrr", size = 9)
+```
+
+\small
+Con el modelo de referencia (*random forest*) y los mismos *folds*; cada tratamiento solo cambia los
+viajes con los que se entrena. Eliminar o recortar los gastos extremos hace que el modelo deje de
+ver viajes caros reales y los prediga muy por debajo; ponderar con Huber queda dentro del ruido.
 
 ## Anexo · La satisfacción con el viaje
 
