@@ -1,0 +1,44 @@
+% Estilo de la presentación (reports/presentacion.Rmd): tema metropolis con pdflatex
+\usepackage[spanish,es-noshorthands,es-tabla]{babel}
+\usepackage[sfdefault,lining]{FiraSans}
+\usepackage[scale=0.85]{FiraMono}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage{tcolorbox}
+
+% Caracteres Unicode que pdflatex no conoce por defecto
+\DeclareUnicodeCharacter{2212}{\ensuremath{-}}
+\DeclareUnicodeCharacter{2265}{\ensuremath{\geq}}
+\DeclareUnicodeCharacter{2264}{\ensuremath{\leq}}
+\DeclareUnicodeCharacter{2248}{\ensuremath{\approx}}
+\DeclareUnicodeCharacter{2192}{\ensuremath{\rightarrow}}
+\DeclareUnicodeCharacter{03B7}{\ensuremath{\eta}}
+\DeclareUnicodeCharacter{00B2}{\ensuremath{^2}}
+\DeclareUnicodeCharacter{00D7}{\ensuremath{\times}}
+
+% Colores: el azul de los gráficos (steelblue)
+\definecolor{azul}{HTML}{4682B4}
+\definecolor{gris}{HTML}{6B6B6B}
+\metroset{progressbar=frametitle, numbering=counter, sectionpage=none}
+\setbeamercolor{progress bar}{fg=azul, bg=azul!20}
+\setbeamercolor{alerted text}{fg=azul!85!black}
+\setbeamertemplate{caption}{\raggedright\insertcaption\par}
+\setbeamerfont{caption}{size=\scriptsize}
+\setbeamerfont{footnote}{size=\tiny}
+
+% Recuadro con el mensaje de la diapositiva. Se usa \bclave ... \eclave en líneas
+% propias, para que el texto de dentro siga siendo markdown.
+\newtcolorbox{clave}{colback=azul!9, colframe=azul, boxrule=0pt, leftrule=2.5pt, arc=0pt,
+  left=5pt, right=5pt, top=2pt, bottom=2pt, fontupper=\small, before skip=3pt, after skip=0pt}
+\newcommand{\bclave}{\begin{clave}}
+\newcommand{\eclave}{\end{clave}}
+
+% Cajas del diagrama del flujo de trabajo
+\tikzset{
+  paso/.style={draw=azul, fill=azul!8, rounded corners=2pt, align=center, text width=#1,
+               inner sep=3pt, minimum height=13mm, font=\scriptsize,
+               execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000}},
+  paso/.default=2.42cm,
+  flecha/.style={-{Stealth[length=2mm]}, azul, thick}
+}

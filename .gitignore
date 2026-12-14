@@ -27,6 +27,7 @@ reports/secciones/*.html
 reports/*.pdf
 reports/secciones/*.pdf
 reports/*.tex
+!reports/presentacion_estilo.tex
 *.log
 
 # Sistema
