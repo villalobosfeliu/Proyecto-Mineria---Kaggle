@@ -419,6 +419,50 @@ real más alto (KPI de negocio). Kaggle: nota pública. \* Versión anterior del
 la distancia en km (su RMSE CV: random forest `r num(aj$cv_final$rmse, 1)`, sin las variables nuevas;
 XGBoost cuadrático 166,9; Tweedie 163,5).
 
+## 5 · Cómo mejoró cada modelo en el 5 % de viajes más caros
+
+```{r modelos-caros, fig.width = 7.6, fig.height = 2.75}
+# Mismas predicciones fuera de fold que la tabla anterior (modelos, base, corte), en el
+# orden en que se fue mejorando el modelo (sin el modelo nulo, que con su RMSE mucho
+# mayor aplastaría las demás barras). Cada barra es el RMSE de CV del modelo,
+# repartido según la parte del error cuadrático que viene del 5 % de viajes de gasto
+# real más alto y la que viene del resto.
+evolucion <- c("RF por defecto (baseline)", "RF ajustado",
+               "XGB error cuadrático", "XGB Tweedie sin monotonía", "XGBoost ganador", "SuperLearner")
+caro <- base$real >= corte
+mc <- imap(modelos[evolucion], \(m, n) {
+  e2 <- (m$p - base$real)^2
+  tibble(modelo = n, rmse = sqrt(mean(e2)), rmse_caro = sqrt(mean(e2[caro])),
+         prop_caro = sum(e2[caro]) / sum(e2))
+}) |>
+  list_rbind() |>
+  mutate(modelo = factor(modelo, rev(evolucion)))
+mc_barras <- mc |>
+  reframe(parte = c("5 % de viajes más caros", "Resto (95 %)"),
+          valor = c(rmse * prop_caro, rmse * (1 - prop_caro)), .by = modelo) |>
+  mutate(parte = factor(parte, c("Resto (95 %)", "5 % de viajes más caros")))
+ggplot(mc_barras, aes(valor, modelo, fill = parte)) +
+  geom_col(width = 0.68) +
+  geom_text(data = mc, aes(x = rmse, y = modelo,
+                           label = paste0(num(rmse, 1), " €   ·   5 % caro: ", num(rmse_caro, 0),
+                                          " € (", pct(prop_caro, 0), " del error)")),
+            inherit.aes = FALSE, hjust = -0.04, size = 2.7) +
+  scale_fill_manual(values = c("5 % de viajes más caros" = "steelblue", "Resto (95 %)" = "grey80")) +
+  scale_x_continuous(limits = c(0, max(mc$rmse) * 1.85), breaks = seq(0, 400, 50), expand = c(0, 0)) +
+  labs(x = "RMSE de validación cruzada (€), repartido según el error cuadrático", y = NULL, fill = NULL) +
+  theme_minimal(base_size = 9.5) +
+  theme(legend.position = "top", panel.grid.major.y = element_blank(), panel.grid.minor = element_blank())
+mc_b <- mc |> filter(modelo == "RF por defecto (baseline)")
+mc_x <- mc |> filter(modelo == "XGBoost ganador")
+```
+
+\bclave
+Del *baseline* al XGBoost ganador, el RMSE en el 5 % de viajes más caros baja de
+`r num(mc_b$rmse_caro, 0)` € a `r num(mc_x$rmse_caro, 0)` €. Aun así, esos viajes pasan de
+concentrar el `r pct(mc_b$prop_caro, 0)` al `r pct(mc_x$prop_caro, 0)` del error cuadrático: siguen
+siendo donde más falla el modelo.
+\eclave
+
 ## 6 · XGBoost ganador: estrategia, predictores y parámetros
 
 ```{r ganador-setup, include = FALSE}
