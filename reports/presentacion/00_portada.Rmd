@@ -1,0 +1,14 @@
+## Predicción del gasto de los viajes de la ETR
+
+\begin{center}
+{\small Minería de Datos \textperiodcentered\ Kaggle: \emph{ETR Travel Spending Prediction Challenge}}\\[8pt]
+{\Large\bfseries `r grupo` \textperiodcentered\ ID Kaggle: `r kaggle_id`}
+\end{center}
+
+```{r portada-equipo}
+equipo |> mutate(across(everything(), tex)) |> tabla(align = "llll", size = 9, escape = FALSE)
+```
+
+\begin{center}
+\small GitHub: \url{`r github`}
+\end{center}

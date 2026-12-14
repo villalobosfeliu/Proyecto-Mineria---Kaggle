@@ -1,0 +1,20 @@
+## Conclusiones
+
+\bclave
+**Modelo ganador: XGBoost Tweedie monótono y corregido.** `r num(v_r(vx, "cv"), 1)` € de RMSE en
+validación cruzada (R² del `r pct(vx$contexto$r2, 0)`), frente a `r num(v_r(vb, "cv"), 1)` € del
+baseline y `r num(val$rmse_nulo, 0)` € de predecir la media; `r num(pub[["final_dist"]], 2)` € en la
+clasificación pública (2.º de 5). El SuperLearner, con la mejor puntuación interna
+(`r num(sl_mx$rmse_cv, 1)` €), es el segundo envío final.
+\eclave
+
+\small
+
+- **Lo que más mejoró el modelo fue entender el gasto**, no complicar el algoritmo: la distancia,
+  la pérdida Tweedie (el gasto se forma multiplicando) y la monotonía en las noches.
+- **El límite está en los viajes caros**: el 5 % más caro concentra el
+  `r pct(caro_x$parte_error, 0)` del error y no lo explica ninguna variable de la encuesta.
+- **La validación cruzada por grupos permite decidir y defender cada paso**; la nota pública, con
+  755 viajes, solo comprueba que todo funciona.
+- **No todo lo razonable mejora** (regularización, tarifas medias, plantilla robusta), **ni todo lo
+  que mejora es consistente** (el SuperLearner) **ni tiene sentido** (la satisfacción).

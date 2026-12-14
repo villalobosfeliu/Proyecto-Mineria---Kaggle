@@ -1,0 +1,33 @@
+## Referencias y declaración del uso de la IA
+
+:::::: {.columns}
+::: {.column width="62%"}
+\scriptsize
+**Referencias**
+
+- Material de la asignatura: clases 3 y 4 (*Preprocessing* I y II) y de *ensembles*;
+  laboratorios de preprocesado (D. Conti y S. Ramírez) y de modelos (`RF.R`, `Boosting.R`,
+  `Boosting-Mejorado.R`, `SuperLearners.R`).
+- INE, Encuesta de Turismo de Residentes; Kaggle, *ETR Travel Spending Prediction Challenge*.
+- Chapman, P. *et al.* (2000). *CRISP-DM 1.0*.
+- Breiman, L. (2001). Random forests. *Machine Learning*, 45, 5–32.
+- Chen, T. y Guestrin, C. (2016). XGBoost: a scalable tree boosting system. *KDD '16*.
+- Stekhoven, D. J. y Bühlmann, P. (2012). MissForest. *Bioinformatics*, 28(1), 112–118.
+- van der Laan, M. J. *et al.* (2007). Super Learner. *Stat. Appl. Genet. Mol. Biol.*, 6(1).
+- Little, R. J. A. (1988). A test of missing completely at random. *JASA*, 83, 1198–1202.
+- R: `tidyverse`, `ranger`, `xgboost`, `missForest`, `mice`, `VIM`, `naniar`, `validate`, `solitude`,
+  `EnvStats`, `glmnet`, `mgcv`, `e1071`.
+
+:::
+::: {.column width="38%"}
+\scriptsize
+**Declaración del uso de la IA**
+
+- **Herramienta**: Claude (Anthropic), a través de Claude Code.
+- **Uso**: apoyo en la programación y documentación de los scripts de R, en la ejecución y revisión
+  de los análisis y en la redacción del informe y de esta presentación.
+- **Control**: cada propuesta se aceptó o se descartó según los resultados de la validación cruzada,
+  con los criterios explicados aquí. El código es reproducible desde el GitHub del grupo.
+
+:::
+::::::
