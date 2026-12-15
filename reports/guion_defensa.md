@@ -15,206 +15,230 @@ header-includes:
 
 # Cómo usar este guion
 
-- **Tiempo total previsto: 9 min 25 s** para las 19 diapositivas, con 35 s de margen sobre los 10
+- **Tiempo total previsto: 9 min 15 s** para las 21 diapositivas, con 45 s de margen sobre los 10
   minutos. Si os pasáis, el profesor corta la presentación y penaliza.
 - El texto de cada diapositiva es una propuesta para decirla con vuestras palabras, no para leerla.
-  En cada diapositiva, lo importante es el **recuadro azul**: si vais justos de tiempo, decid solo eso.
-- **No leáis las tablas**: señalad la fila o el número que importa (lo indica «Señalar»).
-- Si presentáis varios, cortes naturales: diapositivas 1–3, 4–8, 9–15 y 16–19. Cada cambio de
-  persona cuesta unos segundos: mejor no más de tres.
+  Casi todas tienen un **recuadro azul**: es lo importante. Si vais justos de tiempo, decid solo eso.
+- **No leáis las tablas**: señalad la fila o el número que importa (lo indica «Señalar»). En voz alta,
+  redondead los números que no sean clave (155 en lugar de 154,9), salvo el RMSE del modelo ganador.
+- Si presentáis varios, lo natural es que cada uno cuente su parte del CRISP-DM: las diapositivas 4–8
+  (datos y preparación), Lluc y Mario; las 9–19 (modelos), Diego y Ferran. Cortes naturales, con el
+  tiempo acumulado: tras la 3 (1:10), la 8 (3:25), la 14 (6:20) y la 19 (8:35). Cada cambio de persona
+  cuesta unos segundos: mejor no más de tres o cuatro.
 - Ensayad con cronómetro al menos dos veces, y una con alguien que no conozca el proyecto.
 
 # Reparto del tiempo
 
 | Bloque | Diapositivas | Tiempo | Acumulado |
 |---|---|---:|---:|
-| Portada, negocio y metodología | 1–3 | 1:15 | 1:15 |
-| Preprocesado | 4–7 | 2:05 | 3:20 |
-| Preparación para el modelado | 8 | 0:35 | 3:55 |
-| Todos los modelos | 9 | 0:40 | 4:35 |
-| XGBoost ganador | 10–15 | 3:10 | 7:45 |
-| SuperLearner | 16–17 | 1:00 | 8:45 |
-| Conclusiones, referencias e IA | 18–19 | 0:40 | 9:25 |
+| Portada, negocio y metodología | 1–3 | 1:10 | 1:10 |
+| Preprocesado | 4–7 | 1:45 | 2:55 |
+| Preparación para el modelado | 8 | 0:30 | 3:25 |
+| Todos los modelos | 9–10 | 1:00 | 4:25 |
+| XGBoost ganador | 11–17 | 3:15 | 7:40 |
+| SuperLearner | 18–19 | 0:55 | 8:35 |
+| Conclusiones, referencias e IA | 20–21 | 0:40 | 9:15 |
 
 # Guion, diapositiva a diapositiva
 
-## 1 · Portada (10 s)
+## 1 · Portada (15 s)
 
-> Buenos días. Somos el grupo 4: [nombres]. Presentamos nuestro modelo para predecir el gasto de los
-> viajes de la Encuesta de Turismo de Residentes. Todo el código está en el GitHub de la portada.
+> Buenos días. Somos el grupo 4: Diego, Lluc, Ferran y Mario. Presentamos nuestro modelo para predecir
+> el gasto de los viajes de la Encuesta de Turismo de Residentes. Todo el código está en el GitHub de
+> la portada.
 
-## 2 · Entendimiento del negocio (35 s)
+## 2 · Entendimiento del negocio (30 s)
 
-> El problema es predecir el gasto total de cada viaje a partir de cómo es el viaje y el viajero. En la
-> práctica sirve para estimar el gasto turístico cuando falta la respuesta, o para anticiparlo según el
-> tipo de viaje. El objetivo principal es el menor RMSE en viajes nuevos, la métrica de Kaggle. Además
-> controlamos el MAE, el MAPE, el R² y el sesgo, y como KPI de negocio, el error en el 5 % de viajes
-> más caros, que son los que deciden el RMSE.
+> Queremos predecir el gasto de cada viaje según cómo es el viaje y el viajero: sirve para estimar el
+> gasto turístico cuando falta la respuesta o anticiparlo según el tipo de viaje. El objetivo es el
+> menor RMSE en viajes nuevos, la métrica de Kaggle, y vigilamos también MAE, MAPE, R² y sesgo. Como
+> KPI de negocio, el error en el 5 % de viajes más caros, que son los que deciden el RMSE.
 
 **Señalar**: los KPIs de la derecha.
 
-## 3 · Framework metodológico: CRISP-DM (30 s)
+## 3 · Framework metodológico: CRISP-DM (25 s)
 
-> Seguimos CRISP-DM, y cada fase corresponde a una parte del código: la comprensión y limpieza de los
-> datos en los scripts 01 y 02, la preparación del 02 al 05, el modelado del 06 al 10 y la evaluación
-> con validación cruzada. No fue lineal: la flecha discontinua es la iteración más importante, cuando
-> al evaluar el XGBoost volvimos a la preparación y creamos la distancia en kilómetros.
+> Seguimos CRISP-DM, con responsables en cada fase: los datos y su preparación, Lluc y Mario; el
+> modelado y la evaluación, Diego y Ferran; el negocio y el despliegue, todos. No fue lineal: la flecha
+> discontinua es la iteración clave, cuando al evaluar el XGBoost volvimos a la preparación y creamos la
+> distancia en kilómetros.
 
-**Señalar**: la flecha discontinua y los responsables de cada fase.
+**Señalar**: los responsables y la flecha discontinua.
 
-## 4 · Preprocesado: valores perdidos y duplicados (35 s)
+## 4 · Preprocesado: valores perdidos y duplicados (30 s)
 
-> Lo primero fue separar lo que falta de verdad de las preguntas que no aplican: 14 reglas convierten
-> esos NA en «No aplica». Quedan datos perdidos reales en solo el 3,4 % de los viajes. Little rechaza
-> que sean completamente aleatorios y dependen del motivo del viaje: son MAR, así que se imputan. kNN,
-> MIMMI y MICE imputaban valores imposibles; missForest es coherente y el más preciso. Los 349 grupos de
-> viajes duplicados se quedan, porque el test también los tiene, pero los folds se hacen por grupos.
+> Primero separamos los datos que faltan de las preguntas que no aplican: 14 reglas convierten esos NA
+> en «No aplica». Quedan perdidos reales en el 3,4 % de los viajes; no son al azar, dependen del
+> motivo: son MAR y se imputan. kNN, MIMMI y MICE imputaban valores imposibles; missForest no, y es el
+> más preciso. Los duplicados se quedan, porque el test también los tiene, pero los folds se hacen por
+> grupos.
 
 **Señalar**: la columna «Imposibles» y la fila de missForest.
 
-## 5 · Preprocesado: atípicos y análisis exploratorio (35 s)
+## 5 · Preprocesado: atípicos y análisis exploratorio (30 s)
 
-> Los atípicos se buscaron con métodos univariantes y multivariantes y se revisaron uno a uno: son
-> raros, pero reales, como estancias largas o viajes caros al extranjero. Eliminarlos o recortarlos
-> empeora mucho el error, hasta 88 euros, porque el test también los tiene: se quedan todos. Del
-> exploratorio: el gasto es muy asimétrico, con media de 509 euros y mediana de 346, y lo que más se
-> relaciona con él son las noches, aunque crece menos que proporcionalmente.
+> Los atípicos se buscaron con métodos univariantes y multivariantes y se revisaron caso a caso: son
+> raros, pero reales. Eliminarlos o recortarlos empeora el error hasta 88 euros, porque el test también
+> los tiene: se quedan todos. Del exploratorio: el gasto es muy asimétrico, con la media muy por encima
+> de la mediana; lo que más se relaciona con él son las noches, y después el destino: los viajes al
+> extranjero gastan más.
 
-**Señalar**: la tabla de detección y el gráfico de noches.
+**Señalar**: la columna «Causa» de la tabla y el gráfico de noches.
 
-## 6 · Ingeniería de variables (35 s)
+## 6 · Ingeniería de variables (30 s)
 
 > Creamos variables con la lógica del gasto: logaritmo y tramos de las noches, indicadores como si el
-> destino está en la propia comunidad, recuentos y la frecuencia de la provincia. Cada una se evaluó con
-> un wrapper: se añade al random forest ajustado y se mide con validación cruzada. Juntas bajan el error
-> de 187,3 a 180,7 euros, en los cinco folds. La más útil, MISMA_CCAA, es una distancia muy tosca, así
-> que añadimos la distancia real en kilómetros, que acabó siendo la variable más importante.
+> destino está en la propia comunidad, recuentos y la frecuencia de la provincia. Cada una se evaluó
+> con un wrapper: se añade al random forest ajustado y se mide con validación cruzada. Juntas bajan el
+> error más de seis euros. La más útil, MISMA_CCAA, es una distancia muy tosca, así que añadimos la
+> distancia real en kilómetros.
 
 **Señalar**: MISMA_CCAA arriba y DIST_KM abajo.
 
-## 7 · Base de datos preprocesada (20 s)
+## 7 · Base de datos preprocesada (15 s)
 
-> La base final tiene 6.034 viajes de train y 1.509 de test, y 99 predictores, que en el XGBoost son
-> 431 columnas one-hot. Eliminamos cinco variables sin información, añadimos doce y no queda ningún
-> valor perdido. El objetivo se deja en euros.
+> La base final: unos 6.000 viajes de train y 1.500 de test, con 99 predictores. No queda ningún valor
+> perdido y el objetivo se deja en euros, sin transformar.
 
-## 8 · Preparación para el modelado (35 s)
+## 8 · Preparación para el modelado (30 s)
 
-> Validamos con cinco folds por grupos de duplicados, los mismos para todo el proyecto: en cada vuelta
-> se entrena con cuatro y se evalúa en el quinto, nuestro test interno. Con esas predicciones elegimos
-> hiperparámetros, variables y modelo, y un cambio solo se adopta si baja el RMSE más de un euro. La
-> nota pública no decide nada: con 755 viajes tiene unos diez euros de ruido. No hay balanceo, porque
-> es una regresión.
+> Validamos con cinco folds por grupos de duplicados, los mismos para todo: se entrena con cuatro y se
+> evalúa en el quinto, nuestro test interno. Con esas predicciones elegimos hiperparámetros, variables y
+> modelo, y un cambio solo se adopta si baja el RMSE más de un euro. La nota pública no decide: con 755
+> viajes tiene unos diez euros de ruido. No hay balanceo, porque es una regresión; la asimetría la trata
+> la Tweedie.
 
 **Señalar**: el recorrido del diagrama, de train a Kaggle.
 
-## 9 · Todos los modelos probados (40 s)
+## 9 · Todos los modelos probados, con sus KPI (35 s)
 
-> Esta tabla resume todos los modelos, evaluados con los mismos folds. Partimos del modelo nulo, 558
-> euros, y del random forest por defecto, 223. El random forest ajustado baja a 179; el GLM, el GAM, el
-> SVR y el kNN quedan por detrás de los árboles. Los mejores son los XGBoost: el ganador baja a 154,9
-> euros, con un R² de 0,92 y la mejor nota de Kaggle del equipo, 177,31. En azul, el SuperLearner, que
-> combina varios modelos y tiene la mejor puntuación interna, 152,4; al final explicamos por qué no es
-> el modelo final.
+> Aquí están todos los modelos, con los mismos folds. Partimos del random forest por defecto, 223
+> euros; ajustado, baja a 179. GLM, GAM, SVR y kNN quedan por detrás de los XGBoost. El ganador baja a
+> 154,9 euros, con un R² de 0,92 y la mejor nota de Kaggle, 177. En azul, el SuperLearner, con la mejor
+> puntuación interna, 152; luego vemos por qué no es el final.
 
 **Señalar**: la fila en negrita y la azul.
 
-## 10 · XGBoost ganador: estrategia, predictores y parámetros (40 s)
+## 10 · Cómo mejoró cada modelo en el 5 % más caro (25 s)
+
+> El RMSE lo deciden los viajes caros, así que miramos el 5 % más caro. Del baseline al ganador, el
+> error en esos viajes baja de 796 a 528 euros. Pero los demás tramos también mejoran, así que ese 5 %
+> sigue concentrando el 58 % del error: ahí está el límite.
+
+**Señalar**: las barras del 5 % más caro, a la izquierda.
+
+## 11 · XGBoost ganador: estrategia, predictores y parámetros (35 s)
 
 > El ganador es un XGBoost con pérdida Tweedie, que trabaja en escala multiplicativa, como se forma el
 > gasto: noches por personas por precio. Árboles de seis niveles, el 60 % de variables y de viajes en
-> cada árbol, 1.100 árboles, una restricción de monotonía en las noches y una corrección del sesgo. Lo
-> que más pesa es la distancia, las noches y el alojamiento. Un aviso: la satisfacción con el viaje no
-> tiene sentido lógico como predictor, porque se conoce después del viaje. La mantenemos porque el test
-> la tiene, y quitarla solo cuesta 0,6 euros.
+> cada árbol, 1.100 árboles, monotonía en las noches y corrección del sesgo. Un aviso: la satisfacción
+> no tiene sentido lógico como predictor, porque se conoce después del viaje. La mantenemos porque
+> mejora algo la predicción y el test la tiene.
 
-**Señalar**: la tabla de parámetros y el recuadro de la satisfacción (**decirlo siempre**: lo pidió el
-profesor).
+**Señalar**: la tabla de parámetros, el enlace al GitHub y el recuadro de la satisfacción (**decirlo
+siempre**: lo pidió el profesor).
 
-## 11 · XGBoost ganador: ajuste por etapas (35 s)
+## 12 · XGBoost ganador: la distancia en km, un cambio clave (30 s)
 
-> Lo ajustamos por etapas, siempre con validación cruzada. Primero la pérdida: la Tweedie gana al error
-> cuadrático por más de cinco euros. Después el tamaño de los árboles, la aleatorización y la tasa de
-> aprendizaje. El giro fue la restricción de monotonía: impide que el modelo aprenda que más noches
-> abaratan un viaje, y con ella los árboles profundos dejan de sobreajustar, de tres a seis niveles.
-> Con la corrección del sesgo, el error final es de 154,9 euros.
+> El cambio clave fue la distancia entre la residencia y el destino: pasó a ser la variable más
+> importante, con el 30 % de la ganancia. Bajó el error 1,9 euros en validación cruzada, en cuatro de
+> los cinco folds, y 13,5 en Kaggle, aunque la pública es ruidosa. Ayuda sobre todo en los viajes a las
+> islas y a otras comunidades; en el extranjero, con un punto por zona, no.
+
+**Señalar**: las dos flechas de la izquierda y la barra de DIST_KM.
+
+## 13 · XGBoost ganador: ajuste por etapas (30 s)
+
+> Lo ajustamos por etapas, con validación cruzada. Primero la pérdida: la Tweedie gana al error
+> cuadrático por más de cinco euros. Después, el tamaño de los árboles, la aleatorización y la tasa de
+> aprendizaje. El giro fue la monotonía: impide que el modelo aprenda que más noches abaratan un viaje,
+> y con ella los árboles profundos dejan de sobreajustar, de tres a seis niveles. Con la corrección del
+> sesgo, 154,9 euros.
 
 **Señalar**: las etapas 5 y 6.
 
-## 12 · XGBoost ganador: número de árboles y estabilidad (30 s)
+## 14 · XGBoost ganador: número de árboles y estabilidad (20 s)
 
-> El número de árboles se eligió con esta curva. Con más árboles, el error en train sigue bajando, pero
-> el de validación cruzada tiene su mínimo en 1.100 y después sube: a partir de ahí el modelo ajustaría
-> ruido. Y es estable: con cuatro semillas, el error está entre 154,9 y 156,5 euros, y la restricción de
-> monotonía mejora con todas.
+> El número de árboles sale de esta curva: el error en train sigue bajando, pero el de validación
+> cruzada tiene su mínimo en 1.100 árboles y luego sube, porque el modelo empezaría a ajustar ruido. Y
+> es estable: con cuatro semillas varía menos de dos euros.
 
 **Señalar**: la línea naranja del gráfico de la derecha.
 
-## 13 · XGBoost ganador: resultados y sobreajuste (35 s)
+## 15 · XGBoost ganador: resultados y sobreajuste (35 s)
 
-> En el test interno: RMSE de 154,9 euros, MAE de 80, MAPE del 18 % y R² de 0,92, sin sesgo; el 57 %
-> de los viajes, con un error menor de 50 euros. En train el error es mucho menor, 52 euros, pero no es
-> un sobreajuste dañino: en el gráfico, las configuraciones con menos diferencia entre train y test
-> predicen peor. Elegimos el mínimo del error en test interno. En Kaggle, 177,31: segundos de cinco.
+> En el test interno, RMSE de 154,9 euros, MAE de 80, MAPE del 18 % y R² de 0,92, sin sesgo; en Kaggle,
+> 177. En train el error es mucho menor, 52 euros, como en todos los modelos flexibles: parte del gasto
+> es ruido impredecible. Pero no está sobreajustado: en el gráfico, con menos complejidad o con más, el
+> error en test interno sube. Está en el punto óptimo.
 
 **Señalar**: la columna de test interno y el círculo naranja del gráfico.
 
-## 14 · XGBoost ganador: dónde acierta y dónde falla (25 s)
+## 16 · XGBoost ganador: dónde acierta y dónde falla (20 s)
 
 > Acierta bien los viajes normales: la mitad, con menos de 39 euros de error. El límite está en el 5 %
-> más caro, que concentra el 58 % del error y se predice unos 190 euros por debajo. En su mayor parte no
-> lo explica ninguna variable: dos viajes iguales en la encuesta pueden gastar mil y cuatro mil euros.
+> más caro, que concentra el 58 % del error: dos viajes iguales en la encuesta pueden gastar mil o
+> cuatro mil euros.
 
 **Señalar**: la barra roja del 5 % más caro.
 
-## 15 · XGBoost ganador: qué ha aprendido (25 s)
+## 17 · XGBoost ganador: qué ha aprendido (25 s)
 
 > Para interpretarlo usamos la importancia y la dependencia parcial. Lo que más pesa es la escala del
 > viaje: distancia, noches y alojamiento, y tres de las diez primeras variables son nuestras. El gasto
 > previsto sube deprisa la primera semana y nunca baja con más noches, gracias a la restricción; y las
 > islas son el destino más caro, sobre todo por la distancia.
 
-## 16 · La alternativa: el SuperLearner (30 s)
+## 18 · La alternativa: el SuperLearner (25 s)
 
-> También combinamos modelos con un SuperLearner, como en el laboratorio. Una media solo mejora al mejor
-> modelo si se equivocan en viajes distintos, así que añadimos otras familias del temario: un GLM
-> penalizado, un GAM, un SVR y un kNN. Con validación cruzada anidada, la combinación da un 54 % al
-> XGBoost y un 25 % al SVR, y consigue la mejor puntuación interna: 152,4 euros.
+> También combinamos modelos con un SuperLearner. Una media solo mejora al mejor modelo si se
+> equivocan en viajes distintos; por eso añadimos GLM, GAM, SVR y kNN. Con validación cruzada anidada,
+> da un 54 % al XGBoost y un 25 % al SVR, y consigue la mejor puntuación interna: 152 euros.
 
 **Señalar**: la fila del SuperLearner.
 
-## 17 · XGBoost ganador frente al SuperLearner (30 s)
+## 19 · XGBoost ganador frente al SuperLearner (30 s)
 
 > ¿Por qué no es el modelo final? Mejora 2,5 euros de media, pero solo en tres de los cinco folds, y en
 > el bootstrap su intervalo incluye el cero: no cumple la regla que fijamos antes de verlo. Además
-> pierde la garantía de monotonía, es más difícil de interpretar y en Kaggle sacó 184 frente a 177. Por
-> eso el XGBoost es el modelo final, y el SuperLearner, nuestro segundo envío.
+> pierde la garantía de monotonía, se interpreta peor y en la pública saca peor nota. Por eso el
+> XGBoost es el modelo final, y el SuperLearner, nuestro segundo envío.
 
 **Señalar**: las filas «Folds en que gana» y «Bootstrap».
 
-## 18 · Conclusiones (30 s)
+**Nota privada**: si ya se conoce, rellenadla antes en la presentación y añadid una frase: «En la
+privada, el XGBoost saca … y el SuperLearner …». Si aún sale «pendiente»: «La privada se publica al
+cerrar la competición; elegimos con la validación cruzada, no con Kaggle».
 
-> Para terminar: lo que más mejoró el modelo fue entender el gasto, con la distancia, la pérdida Tweedie
-> y la monotonía, más que complicar el algoritmo. El límite está en los viajes caros, que la encuesta no
-> explica. La validación cruzada por grupos nos permitió decidir y defender cada paso. Y no todo lo
-> razonable mejora, ni todo lo que mejora es consistente o tiene sentido, como la satisfacción.
+## 20 · Conclusiones (25 s)
 
-## 19 · Referencias y declaración del uso de la IA (10 s)
+> El ganador es un XGBoost Tweedie monótono y corregido, con 154,9 euros en validación cruzada. Lo que
+> más lo mejoró fue entender el gasto, no complicar el algoritmo; el límite está en los viajes caros;
+> la validación cruzada por grupos permite defender cada paso; y no todo lo que mejora es consistente o
+> tiene sentido, como la satisfacción.
 
-> Aquí están las referencias y la declaración del uso de la IA: usamos Claude como apoyo en la
-> programación y la redacción, y cada decisión se validó con los criterios que hemos explicado. Muchas
-> gracias.
+## 21 · Referencias y declaración del uso de la IA (15 s)
+
+> Aquí están las referencias y la declaración del uso de la IA: usamos Claude como apoyo para programar
+> y redactar, y cada decisión se validó con los criterios que hemos explicado. Muchas gracias.
 
 # Si vais justos de tiempo
 
-- **Diapositiva 7** (metadatos): una frase, 10 s («99 predictores, ningún valor perdido, el objetivo en
-  euros»).
-- **Diapositiva 11** (etapas): solo la monotonía, 20 s.
-- **Diapositivas 14 y 15**: solo el recuadro o la primera frase, 15 s cada una.
-- **No recortéis nunca** la 9, la 10 (con la satisfacción), la 13 ni la 17: el modelo, sus parámetros,
-  los resultados en train y test interno y el sobreajuste son lo que la pauta pide expresamente.
+- **Diapositiva 10** (5 % más caro): solo el recuadro, 10 s.
+- **Diapositiva 13** (etapas): solo la monotonía, 15 s.
+- **Diapositivas 14, 16 y 17**: solo la primera frase, 10 s cada una.
+- **No recortéis nunca** la 9, la 11 (con la satisfacción), la 15 ni la 19: la tabla de todos los
+  modelos con sus KPI, el modelo ganador con sus parámetros, los resultados en train y test interno
+  con el sobreajuste, y el porqué del modelo final son lo que la pauta pide expresamente.
 
 # Preguntas probables
+
+**Train 52 € y test interno 155 €: ¿no es sobreajuste?** Hay diferencia, como en todos los modelos
+flexibles (el random forest ajustado: 64 frente a 179 €), porque parte del gasto es ruido: el modelo
+se acerca a esos gastos concretos en train, y en viajes nuevos eso es imposible. Pero sobreajustar es
+que más complejidad empeore el error en viajes nuevos, y aquí no pasa: las versiones más simples (muy
+regularizadas) predicen peor, las más complejas (8 niveles) también, y con más árboles la validación
+cruzada sube. El modelo está en el punto óptimo. *Diapositivas 14 y 15.*
 
 **¿Por qué no el SuperLearner, si tiene mejor validación cruzada?** Mejora 2,5 € de media, pero solo en
 3 de 5 folds, y el intervalo bootstrap (de −6,1 a +1,5 €) incluye el cero. La regla para combinaciones
@@ -226,10 +250,18 @@ predicción, con la conformidad del profesor. Pero el modelo apenas depende de e
 ganancia y quitarla cuesta 0,6 € de media con cuatro semillas. En un uso real habría que quitarla.
 *Anexo: «La satisfacción con el viaje».*
 
-**Train 52 € y test interno 155 €: ¿no es sobreajuste?** La diferencia por sí sola no lo demuestra: las
-configuraciones más regularizadas, con menos diferencia, predicen peor viajes nuevos (infraajuste). Lo
-que se vigila es el error de validación cruzada, y la curva muestra que con más árboles empezaría a
-subir. *Diapositivas 12 y 13.*
+**¿Dónde está el código?** En el GitHub de la portada. La primera diapositiva del anexo tiene el mapa de
+los 24 scripts, con un enlace a cada uno; las funciones comunes y el modelo final están en
+`00_funciones.R`. *Anexo: «El código en GitHub».*
+
+**¿Cómo se calcula la distancia?** Con la fórmula del haversine, entre el principal centro de población
+de la comunidad de residencia y la capital de la provincia de destino; en el extranjero, un punto por
+zona. Por eso no ayuda en los viajes al extranjero. *Diapositiva 12.*
+
+**¿Qué significa el asterisco de las notas de Kaggle?** Son notas de versiones anteriores, enviadas
+antes de añadir la distancia: no corresponden al RMSE de validación cruzada de esa fila (aquellas
+versiones tenían 187,3 € el random forest, 166,9 € el XGBoost cuadrático y 163,5 € el Tweedie).
+*Diapositiva 9.*
 
 **¿Por qué folds por grupos?** Hay viajes idénticos; si sus copias caen en folds distintos, el modelo
 se evalúa con viajes que ya ha visto. Con folds al azar el RMSE sale 2,4 € más optimista.
@@ -255,9 +287,6 @@ media 7,4 € por debajo. *Anexo: «La corrección del sesgo».*
 gasto al añadir noches (de hasta 310 €). Con ella, el modelo final mejora entre 5,4 y 5,9 € con cuatro
 semillas. *Anexo: «La restricción de monotonía en las noches».*
 
-**¿Cómo se calcula la distancia?** Fórmula del haversine entre el principal centro de población de la
-comunidad de residencia y la capital de la provincia de destino; en el extranjero, un punto por zona.
-
 **¿Y el random forest?** Con mtry = 9, las noches solo entraban en 1 de cada 10 cortes; con mtry = 60 y
 hojas de un viaje, el error bajó de 222,8 a 187,3 €. *Anexo: «Random forest: baseline y ajustado».*
 
@@ -272,7 +301,9 @@ se tomó con la validación cruzada y las reglas explicadas, y todo es reproduci
 
 # Antes del 17 de diciembre
 
-- Completar lo que sale en rojo en la portada y en CRISP-DM (integrantes y responsables).
-- Fusionar las ramas en `main` y dar acceso al profesor al GitHub: es privado.
-- Marcar los dos envíos finales en Kaggle antes de las 14:00 del 17/12.
-- Ensayar con cronómetro.
+- Fusionar las ramas de la presentación en `main` y dar acceso al profesor al GitHub: es privado.
+- Marcar los dos envíos finales en Kaggle antes de las 14:00 del 17/12: el XGBoost ganador y el
+  SuperLearner.
+- Si la nota privada se publica antes de la defensa, rellenarla en `reports/presentacion.Rmd` (`priv`)
+  y volver a compilar; si no, sale «pendiente» en rojo.
+- Ensayar con cronómetro y llevar el PDF de la presentación en el portátil y en un USB.
