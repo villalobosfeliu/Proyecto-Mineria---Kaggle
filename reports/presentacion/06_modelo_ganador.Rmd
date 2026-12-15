@@ -197,6 +197,52 @@ cuadrático** y se predice `r num(caro_x$error_medio, 0)` € por debajo de medi
 lo explica ninguna variable: dos viajes iguales en la encuesta pueden gastar 1.000 y 4.000 €.
 \eclave
 
+## 6 · XGBoost ganador: los segmentos donde es muy bueno
+
+```{r s06-segmentos, fig.width = 7.6, fig.height = 2.9}
+# Predicciones fuera de fold del XGBoost ganador (vx$oof) con las variables del viaje (tr).
+# Acierto: viajes con un error de como mucho el 20 % de su gasto real. Solo segmentos con
+# 200 viajes o más (un 3 % de train), para que el porcentaje sea estable.
+seg_vars <- c(MOTIV = "Motivo", TIPOVIAJ = "Tipo de viaje", TRAMO_NOCHES = "Noches",
+              ALOJAPRIN = "Alojamiento", TRANSPRIN = "Transporte", EXTRANJERO = "Extranjero",
+              PAQUETE = "Paquete", VIAJA_CON_MENORES = "Con menores", MISMA_CCAA = "Misma CCAA")
+seg_x <- vx$oof |> inner_join(select(tr, ID, all_of(names(seg_vars))), by = "ID") |>
+  mutate(acierto = abs(pred - real) <= 0.2 * real)
+seg_total <- mean(seg_x$acierto)
+seg <- imap(seg_vars, \(etq, v) {
+  seg_x |> mutate(nivel = as.character(.data[[v]])) |>
+    summarise(viajes = n(), acierto = mean(acierto), gasto = mean(real),
+              rmse_rel = sqrt(mean((pred - real)^2)) / mean(real), .by = nivel) |>
+    mutate(variable = etq)
+}) |>
+  list_rbind() |>
+  filter(viajes >= 200, nivel != "No aplica") |>
+  slice_max(acierto, n = 8) |>
+  mutate(segmento = paste0(variable, ": ", str_trunc(str_remove(nivel, " \\(.*"), 34)),
+         segmento = fct_reorder(segmento, acierto))
+ggplot(seg, aes(acierto, segmento)) +
+  geom_col(fill = "steelblue", width = 0.7) +
+  geom_vline(xintercept = seg_total, linetype = "dashed", colour = "darkorange") +
+  annotate("text", x = seg_total, y = nrow(seg) + 0.75, label = paste("Todos los viajes:", pct(seg_total, 0)),
+           hjust = 1.05, size = 2.5, colour = "darkorange") +
+  geom_text(aes(label = pct(acierto, 0)), hjust = 1.15, colour = "white", fontface = "bold", size = 2.6) +
+  geom_text(aes(x = 1.0, label = paste0(num(viajes, 0), " viajes · ", num(gasto, 0), " € de media")),
+            hjust = 1, size = 2.3, colour = "grey45") +
+  scale_x_continuous(labels = \(x) pct(x, 0), limits = c(0, 1), expand = c(0, 0)) +
+  scale_y_discrete(expand = expansion(add = c(0.6, 1.1))) +
+  labs(x = "Viajes predichos con un error de como mucho el 20 % de su gasto", y = NULL) +
+  theme_minimal(base_size = 8.5) +
+  theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank())
+seg_top <- seg |> arrange(desc(acierto)) |> slice(1)
+```
+
+\bclave
+En los viajes con un patrón de gasto claro, el modelo es muy preciso: en
+`r str_to_lower(seg_top$variable)` «`r str_remove(seg_top$nivel, " \\(.*")`», acierta con un error de
+como mucho el 20 % en el `r pct(seg_top$acierto, 0)` de los viajes, frente al `r pct(seg_total, 0)` de
+media. Son segmentos de alojamiento de pago, estancias de una semana y destinos lejanos.
+\eclave
+
 ## 6 · XGBoost ganador: qué ha aprendido
 
 ```{r ganador-pdp, fig.width = 9, fig.height = 3.2}
@@ -226,6 +272,46 @@ gridExtra::grid.arrange(p_imp, p_noches, p_destino, ncol = 3, widths = c(1.15, 0
 - **Dependencia parcial** (los mismos viajes, cambiando solo una variable): el gasto sube deprisa
   la primera semana y nunca baja con más noches; las islas son el destino más caro, sobre todo por la
   distancia (punto rojo: gasto real medio de los que fueron).
+
+## 6 · La predictora «veneno»: la satisfacción con el viaje
+
+:::::: {.columns}
+::: {.column width="50%"}
+
+```{r s06-satisfaccion, fig.width = 4, fig.height = 2.6}
+# src/14_sin_satisfaccion.R: los mejores modelos, con y sin GRADO_SATISF (y su indicador),
+# con los mismos folds y la semilla de siempre
+s14$resumen |>
+  pivot_longer(c(con, sin), names_to = "version", values_to = "rmse") |>
+  mutate(version = if_else(version == "con", "Con la satisfacción", "Sin la satisfacción"),
+         modelo = fct_rev(fct_inorder(modelo))) |>
+  ggplot(aes(rmse, modelo, fill = version)) +
+  geom_col(position = position_dodge(width = 0.75), width = 0.7) +
+  geom_text(aes(label = num(rmse, 1)), position = position_dodge(width = 0.75), hjust = -0.15, size = 2.4) +
+  coord_cartesian(xlim = c(140, 190)) +
+  scale_fill_manual(values = c("steelblue", "grey70")) +
+  labs(x = "RMSE de validación cruzada (€)", y = NULL, fill = NULL) +
+  theme_minimal(base_size = 8.5) +
+  theme(legend.position = "top", legend.key.size = unit(3, "mm"),
+        panel.grid.major.y = element_blank(), panel.grid.minor = element_blank())
+```
+
+:::
+::: {.column width="50%"}
+\small
+
+- **Por qué es «veneno»**: `GRADO_SATISF` se conoce *después* del viaje; es un resultado, como el
+  gasto, no algo que se sepa al planificarlo.
+- **Se usa, con la conformidad del profesor**: el test también la trae.
+- **Ayuda en los dos XGBoost**: quitarla sube el RMSE
+  `r num(s14$resumen$dif[1], 1)` € en el ganador y `r num(s14$resumen$dif[2], 1)` € en el cuadrático;
+  en el random forest no cambia (`r num(s14$resumen$dif[3], 1)` €).
+- **Con `r nrow(s14$semillas)` semillas**, el ganador sin ella empeora
+  `r num(mean(s14$semillas$dif), 1)` € de media (peor en `r sum(s14$semillas$dif > 0)` de
+  `r nrow(s14$semillas)`): la ganancia es pequeña, pero va a favor de usarla.
+
+:::
+::::::
 
 ## 6 · La alternativa: el SuperLearner (mejor puntuación interna)
 
