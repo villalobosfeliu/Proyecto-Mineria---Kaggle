@@ -1,5 +1,51 @@
 # Anexo
 
+## Anexo · El código en GitHub: mapa de los scripts
+
+```{r anexo-codigo}
+# Un script por paso, en la carpeta src/ del repositorio; el nombre es un enlace al GitHub
+scripts <- tribble(
+  ~f,                           ~`Qué hace`,
+  "00_funciones.R",             "Funciones comunes y modelo final",
+  "01_carga.R",                 "Carga y diagnóstico inicial",
+  "02_limpieza.R",              "Limpieza y reglas de negocio",
+  "03_outliers.R",              "Valores atípicos",
+  "04_missings.R",              "Valores perdidos",
+  "05_features.R",              "Variables nuevas (\\emph{wrapper})",
+  "05b_seleccion_embedded.R",   "Selección por importancia",
+  "05c_distancia.R",            "Distancia en km",
+  "06_validacion.R",            "\\emph{Folds} de validación cruzada",
+  "07_baseline.R",              "Baseline (RF por defecto)",
+  "08_modelo_rf.R",             "Random forest ajustado",
+  "08_modelo_xgb.R",            "XGBoost, ajuste por etapas",
+  "08b_curva_arboles.R",        "Árboles del random forest",
+  "08c_viajes_caros.R",         "Viajes caros y estabilidad",
+  "08d_efecto_noches.R",        "Monotonía en las noches",
+  "08e_dependencia_parcial.R",  "Dependencia parcial",
+  "08f_sobreajuste.R",          "Sobreajuste",
+  "09_valoracion.R",            "KPIs de los modelos",
+  "10_superlearner.R",          "SuperLearner",
+  "11_revision_preprocesado.R", "Revisión del preprocesado",
+  "12_variables_xgb.R",         "Variables para el XGBoost",
+  "13_distancia.R",             "Efecto de la distancia",
+  "14_sin_satisfaccion.R",      "Modelo sin la satisfacción",
+  "15_curva_modelo_final.R",    "Curva del modelo ganador"
+) |>
+  mutate(Script = map_chr(f, \(x) git_src(paste0("src/", x), x)), .before = 1) |>
+  select(-f)
+```
+
+```{r anexo-codigo-tabla}
+# Las dos mitades, una al lado de la otra en una sola tabla (así tienen la misma letra)
+bind_cols(scripts[1:12, ], scripts[13:24, ], .name_repair = "minimal") |>
+  tabla(align = "llll", size = 8, escala = TRUE, escape = FALSE)
+```
+
+\scriptsize
+Todos en la carpeta `src/` del GitHub; los nombres son enlaces. `00_funciones.R` reúne la validación
+cruzada, los KPIs y el modelo final (`XGB_TWEEDIE`). Informe y presentación, en `reports/`; envíos a
+Kaggle, en `submissions/`. Los datos de Kaggle no se suben al repositorio.
+
 ## Anexo · Random forest: baseline y ajustado
 
 :::::: {.columns}
@@ -214,7 +260,7 @@ ver viajes caros reales y los prediga muy por debajo; ponderar con Huber queda d
 s14$semillas |>
   transmute(Semilla = semilla, `Con ella (€)` = num(con, 2), `Sin ella (€)` = num(sin, 2),
             `Diferencia (€)` = num(dif, 2)) |>
-  tabla(align = "rrrr", size = 9)
+  tabla(align = "rrrr", size = 8.5, escala = TRUE)
 ```
 
 \scriptsize

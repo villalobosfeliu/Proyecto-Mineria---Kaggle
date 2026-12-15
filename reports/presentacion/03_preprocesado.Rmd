@@ -105,7 +105,8 @@ eda_tr |>
 - Gasto muy asimétrico: mediana de `r num(g$mediana, 0)` €, media de `r num(g$media, 0)` €.
 - **Las noches**, lo más relacionado (Spearman `r num(eda_rho, 2)`); el gasto crece menos que
   proporcionalmente (pendiente `r num(eda_pend, 2)`).
-- Después: destino (el extranjero gasta más), tipo de viaje, alojamiento y transporte.
+- También influyen: destino (los viajes al extranjero gastan más), tipo de viaje, alojamiento y
+  transporte.
 
 :::
 ::::::
@@ -135,13 +136,10 @@ fea$resumen |>
 ```
 
 \bclave
-**Estrategias**: transformaciones de las noches (log y tramos), indicadores, recuentos, frecuencia
-de la provincia y distancia, evaluadas con un *wrapper* (el *random forest* ajustado, mismos
-*folds*). El objetivo se deja en euros: su logaritmo empeora el RMSE.
-
-**Decisiones**: se quedan las 10 (de `r num(fea$rmse_ref, 1)` a `r num(fea$rmse_final, 1)` € en los
-5 *folds*) y la distancia (`r num(v_r(vr, "cv"), 1)` €). No se eliminan variables a mano: los
-árboles seleccionan solos.
+**Estrategia**: cada variable nueva se evalúa con un *wrapper* (el *random forest* ajustado, mismos
+*folds*). **Decisiones**: se quedan las 10 (de `r num(fea$rmse_ref, 1)` a
+`r num(fea$rmse_final, 1)` €) y la distancia (`r num(v_r(vr, "cv"), 1)` €); el gasto se deja en
+euros (su logaritmo empeora el RMSE).
 \eclave
 
 ## 3 · Base de datos preprocesada (metadatos)
@@ -158,12 +156,13 @@ tribble(
   "Variables originales", as.character(n_vars),
   "Eliminadas (5)", "MES y ANYO (constantes); DESTESP, GASTO\\_PAQ y PAISNACIO (copias exactas)",
   "Añadidas (12)", "GRADO\\_SATISF\\_APLICA (indicador) + 10 creadas + DIST\\_KM",
-  "Predictores finales", paste0(length(p05), ": ", n_fac, " categóricas (factores) y ", length(p05) - n_fac,
-                                " numéricas; ", num(n_ohe, 0), " columnas \\emph{one-hot} en el XGBoost"),
+  "Predictores finales", paste0(length(p05), ": ", n_fac, " categóricas y ", length(p05) - n_fac,
+                                " numéricas (", num(n_ohe, 0), " columnas \\emph{one-hot} en el XGBoost)"),
   "Valores perdidos", "0: los estructurales, «No aplica»; los reales, imputados con missForest; la satisfacción, $-1$ donde no se pregunta",
-  "Auxiliares (no predictores)", "ID, set (train/test) y grupo\\_dup (grupo de duplicados, para los \\emph{folds})"
+  "Auxiliares", "ID, set (train/test) y grupo\\_dup (grupo de duplicados, para los \\emph{folds})"
 ) |>
-  tabla(align = "ll", size = 9, escape = FALSE) |>
-  kableExtra::column_spec(1, width = "3.6cm", bold = TRUE) |>
-  kableExtra::column_spec(2, width = "10cm")
+  tabla(align = "ll", size = 8.5, escape = FALSE,
+        linesep = "\\arrayrulecolor{gray!45}\\midrule\\arrayrulecolor{black}") |>
+  kableExtra::column_spec(1, width = "2.8cm", bold = TRUE) |>
+  kableExtra::column_spec(2, width = "10.3cm")
 ```

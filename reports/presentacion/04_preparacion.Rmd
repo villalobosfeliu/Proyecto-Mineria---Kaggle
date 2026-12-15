@@ -21,6 +21,7 @@
 \end{center}
 
 \footnotesize
+\separar{7pt}
 
 - **Validación**: hiperparámetros, variables y modelo se eligen con esta validación cruzada (el
   SuperLearner, con validación cruzada **anidada**); se adopta un cambio si baja el RMSE más de 1 €.

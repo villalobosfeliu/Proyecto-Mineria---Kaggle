@@ -38,12 +38,7 @@ imap(modelos, \(m, n) {
 ```
 
 \scriptsize
-En negrita, el modelo ganador (mejor nota de Kaggle); en azul, el SuperLearner (mejor puntuación
-interna). KPIs de validación cruzada (test interno), con los mismos *folds*; RMSE train: con el modelo
-entrenado con todo train (solo en los modelos principales). RMSE 5 % caro: en los viajes de gasto
-real más alto (KPI de negocio). Kaggle: nota pública. \* Versión anterior del modelo, enviada antes de
-la distancia en km (su RMSE CV: random forest `r num(aj$cv_final$rmse, 1)`, sin las variables nuevas;
-XGBoost cuadrático 166,9; Tweedie 163,5).
+KPIs en validación cruzada; Kaggle: nota pública (\* de una versión anterior, sin la distancia).
 
 ## 5 · Cómo mejoró cada modelo en el 5 % de viajes más caros
 
@@ -60,24 +55,20 @@ tramo_mc <- cut(base$real, quantile(base$real, c(0, .25, .5, .75, .95, 1)),
 mc <- imap(modelos[evolucion], \(m, n) {
   tibble(e2 = (m$p - base$real)^2, tramo = tramo_mc) |>
     summarise(viajes = n(), rmse = sqrt(mean(e2)), sse = sum(e2), .by = tramo) |>
-    mutate(modelo = corto_mc[match(n, evolucion)], parte_error = sse / sum(sse),
-           parte_viajes = viajes / sum(viajes))
+    mutate(modelo = corto_mc[match(n, evolucion)], parte_error = sse / sum(sse))
 }) |>
   list_rbind() |>
   mutate(modelo = factor(modelo, corto_mc), tramo = factor(tramo, tramos_mc))
 colores_mc <- c("Baseline" = "grey80", "RF ajustado" = "grey55", "XGB cuadrático" = "#9DBBD6",
                 "XGBoost ganador" = "steelblue", "SuperLearner" = "darkorange")
-# Izquierda: parte del error cuadrático de cada tramo, por modelo (línea: parte de los viajes)
+# Izquierda: parte del error cuadrático de cada tramo, por modelo
 p_mc1 <- ggplot(mc, aes(tramo, parte_error, fill = modelo)) +
   geom_col(position = position_dodge(width = 0.85), width = 0.8) +
-  geom_errorbar(data = distinct(mc, tramo, parte_viajes),
-                aes(x = tramo, ymin = parte_viajes, ymax = parte_viajes), inherit.aes = FALSE,
-                width = 0.9, linewidth = 0.6, colour = "grey20") +
   scale_y_continuous(labels = \(x) pct(x, 0), expand = expansion(mult = c(0, 0.05))) +
   scale_x_discrete(labels = \(x) str_wrap(x, 9)) +
   scale_fill_manual(values = colores_mc) +
   labs(x = "Tramo de gasto real", y = "Parte del error cuadrático", fill = NULL,
-       title = "Dónde está el error (línea: parte de los viajes del tramo)") +
+       title = "Dónde está el error") +
   theme_minimal(base_size = 8.5) +
   theme(legend.position = "top", legend.key.size = unit(3, "mm"), panel.grid.major.x = element_blank(),
         panel.grid.minor = element_blank(), plot.title = element_text(size = 8.5, colour = "grey30"))
@@ -100,8 +91,6 @@ mc_b <- filter(mc_caro, modelo == "Baseline"); mc_x <- filter(mc_caro, modelo ==
 ```
 
 \bclave
-Del *baseline* al XGBoost ganador, el RMSE en el 5 % de viajes más caros baja de
-`r num(mc_b$rmse, 0)` € a `r num(mc_x$rmse, 0)` €. Pero el resto de tramos también mejora,
-así que esos viajes siguen aportando más de la mitad del error cuadrático
-(`r pct(mc_b$parte_error, 0)` → `r pct(mc_x$parte_error, 0)`): es donde está el límite del modelo.
+El 5 % más caro pasa de `r num(mc_b$rmse, 0)` € a `r num(mc_x$rmse, 0)` € de RMSE, pero sigue
+concentrando el `r pct(mc_x$parte_error, 0)` del error.
 \eclave

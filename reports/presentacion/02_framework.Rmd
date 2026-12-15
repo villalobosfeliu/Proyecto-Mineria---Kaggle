@@ -6,11 +6,11 @@
                minimum height=19mm, inner sep=3pt, font=\scriptsize,
                execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000}}]
 \node[fase] (n1) {\textbf{1. Comprensión del negocio}\\Objetivo, métrica (RMSE), reglas de Kaggle y KPIs\\{\color{azul}\textbf{Resp.:} `r tex(resp[["negocio"]])`}};
-\node[fase, right=of n1] (n2) {\textbf{2. Comprensión de los datos}\\Análisis exploratorio, calidad, duplicados y reglas de negocio\\{\color{gris}\texttt{01}, \texttt{02}}\\{\color{azul}\textbf{Resp.:} `r tex(resp[["datos"]])`}};
-\node[fase, right=of n2] (n3) {\textbf{3. Preparación de los datos}\\Limpieza, atípicos, valores perdidos (missForest), variables nuevas y distancia\\{\color{gris}\texttt{02}--\texttt{05c}}\\{\color{azul}\textbf{Resp.:} `r tex(resp[["preparacion"]])`}};
-\node[fase, below=9mm of n3] (n4) {\textbf{4. Modelado}\\Random forest, XGBoost y SuperLearner (con GLM, GAM, SVR y kNN)\\{\color{gris}\texttt{06}--\texttt{10}}\\{\color{azul}\textbf{Resp.:} `r tex(resp[["modelado"]])`}};
-\node[fase, left=of n4] (n5) {\textbf{5. Evaluación}\\Validación cruzada por grupos, KPIs, sobreajuste y revisión del preprocesado\\{\color{gris}\texttt{08f}, \texttt{09}, \texttt{11}--\texttt{14}}\\{\color{azul}\textbf{Resp.:} `r tex(resp[["evaluacion"]])`}};
-\node[fase, left=of n5] (n6) {\textbf{6. Despliegue}\\Envíos a Kaggle, informe, presentación y GitHub\\{\color{gris}\texttt{submissions/}, \texttt{reports/}}\\{\color{azul}\textbf{Resp.:} `r tex(resp[["despliegue"]])`}};
+\node[fase, right=of n1] (n2) {\textbf{2. Comprensión de los datos}\\Análisis exploratorio, calidad, duplicados y reglas de negocio\\{\color{azul}\textbf{Resp.:} `r tex(resp[["datos"]])`}};
+\node[fase, right=of n2] (n3) {\textbf{3. Preparación de los datos}\\Limpieza, atípicos, valores perdidos (missForest), variables nuevas y distancia\\{\color{azul}\textbf{Resp.:} `r tex(resp[["preparacion"]])`}};
+\node[fase, below=9mm of n3] (n4) {\textbf{4. Modelado}\\Random forest, XGBoost y SuperLearner (con GLM, GAM, SVR y kNN)\\{\color{azul}\textbf{Resp.:} `r tex(resp[["modelado"]])`}};
+\node[fase, left=of n4] (n5) {\textbf{5. Evaluación}\\Validación cruzada por grupos, KPIs, sobreajuste y revisión del preprocesado\\{\color{azul}\textbf{Resp.:} `r tex(resp[["evaluacion"]])`}};
+\node[fase, left=of n5] (n6) {\textbf{6. Despliegue}\\Envíos a Kaggle, informe, presentación y GitHub\\{\color{azul}\textbf{Resp.:} `r tex(resp[["despliegue"]])`}};
 \draw[flecha] (n1) -- (n2); \draw[flecha] (n2) -- (n3); \draw[flecha] (n3) -- (n4);
 \draw[flecha] (n4) -- (n5); \draw[flecha] (n5) -- (n6); \draw[flecha] (n6) -- (n1);
 \draw[flecha, dashed] ([xshift=-9mm]n4.north) -- ([xshift=-9mm]n3.south);

@@ -6,8 +6,8 @@
 
 - **Problema**: predecir el gasto de cada viaje (`GASTOFI_TOTAL`, €) de la Encuesta de Turismo de
   Residentes del INE (agosto de 2025).
-- **Contexto**: estimar el gasto turístico (por ejemplo, cuando falta la respuesta) y anticiparlo
-  según el tipo de viaje para planificar destinos y servicios.
+- **Contexto**: estimar el gasto turístico cuando falta la respuesta y anticiparlo según el tipo
+  de viaje para planificar destinos y servicios.
 - **Objetivo principal**: el menor RMSE en viajes nuevos (test de Kaggle).
 - **Secundarios**: entender qué determina el gasto; validar sin fugas; código reproducible; solo
   modelos vistos en clase.
@@ -22,11 +22,9 @@
 - MAE, MAPE y R²
 - Error medio (sesgo)
 
-**KPIs de negocio**:
+**KPI de negocio**:
 
 - Error en el 5 % de viajes más caros (deciden el RMSE)
-- Viajes con un error menor de 50 €
-- Desviación del gasto total previsto
 
 :::
 ::::::

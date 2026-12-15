@@ -32,16 +32,15 @@ tibble(
   columnas; satisfacción $-1$ donde no se pregunta); monotonía en `NPERNOC` y `LOG_NPERNOC`;
   objetivo en euros. Las que más pesan: distancia (`r pct(v_parte(vx, "DIST_KM"), 0)`), noches y
   alojamiento.
-- **Código**: `r git_src("src/08_modelo_xgb.R")` (ajuste), `r git_src("src/00_funciones.R")`
-  (`XGB_TWEEDIE`) y `r git_src("src/09_valoracion.R")` (KPIs).
+- **Código**: en el \href{`r github`}{\textcolor{azul}{GitHub del grupo}} (mapa de los scripts
+  en el anexo).
 
 :::
 ::::::
 
 \bclave
 **La satisfacción (`GRADO_SATISF`) no tiene sentido lógico como predictor**: se conoce después del
-viaje. Se mantiene porque mejora algo y el test la tiene; quitarla cuesta
-`r num(mean(s14$semillas$dif), 1)` € de media.
+viaje. Se mantiene porque mejora algo la predicción y el test la tiene.
 \eclave
 
 ## 6 · XGBoost ganador: la distancia en km, un cambio clave
@@ -108,7 +107,7 @@ gridExtra::grid.arrange(p_s06d_antes, p_s06d_imp, ncol = 2, widths = c(1, 1.1))
 \bclave
 **La distancia cambió el modelo ganador**: pasa a ser su variable más importante y baja el error
 `r num(s06d_cv[["sin"]] - s06d_cv[["con"]], 1)` € en validación cruzada (en `r s06d_folds` de 5
-*folds*) y `r num(pub[["final"]] - pub[["final_dist"]], 1)` € en Kaggle, del 5.º al 2.º puesto (la
+*folds*) y `r num(pub[["final"]] - pub[["final_dist"]], 1)` € en Kaggle (la
 pública es ruidosa). Ayuda en los viajes por España (islas, `r num(s06d_g("Islas"), 1)` €; otra
 comunidad, `r num(s06d_g("Otra comunidad"), 1)` €); en el extranjero, con un punto por zona, no.
 \eclave
@@ -189,19 +188,16 @@ gridExtra::grid.arrange(p_curvas, p_zoom, ncol = 2)
 ```
 
 \bclave
-**Ajuste (*fitting/tuning*)**: los hiperparámetros, por etapas con validación cruzada (diapositiva anterior);
-el número de árboles, en el mínimo de la curva (`r num(cv15$minimo, 0)`). Con más árboles, el error en
-train sigue bajando y el de validación cruzada sube: el modelo empezaría a ajustar ruido.
-**Estabilidad**: con 4 semillas, entre `r num(min(rob$rmse_mono), 1)` y `r num(max(rob$rmse_mono), 1)` €;
-sin la restricción de monotonía, entre `r num(min(rob$mejora), 1)` y `r num(max(rob$mejora), 1)` € peor
-con todas. Curva: `r git_src("src/15_curva_modelo_final.R")`.
+**Ajuste (*tuning*)**: `r num(cv15$minimo, 0)` árboles, el mínimo de la validación cruzada; con más,
+el error en train sigue bajando y el de validación cruzada sube (el modelo ajustaría ruido).
+**Estabilidad**: con 4 semillas, entre `r num(min(rob$rmse_mono), 1)` y
+`r num(max(rob$rmse_mono), 1)` €.
 \eclave
 
 ## 6 · XGBoost ganador: resultados y sobreajuste
 
 ```{r ganador-resultados-setup, include = FALSE}
 k_tr <- v_k(vx, "train"); k_cv <- v_k(vx, "oof")
-e_cv <- vx$oof$real - vx$oof$pred
 caro_x <- tail(vx$por_tramo, 1)
 sa <- leer("08f_resultados.rds")$configs |> mutate(config = str_squish(config)) |>
   filter(!config %in% c("gamma = 0", "lambda = 1", "alpha = 0"))
@@ -219,15 +215,15 @@ tibble(KPI = c("RMSE (€)", "MAE (€)", "MAPE", "R²", "Sesgo (€)"),
 ```
 
 \small
-**KPIs de negocio** (CV): en el 5 % más caro, RMSE de `r num(caro_x$rmse, 0)` € (se queda
-`r num(caro_x$error_medio, 0)` € corto); el `r pct(mean(abs(e_cv) < 50), 0)` de los viajes, con
-un error menor de 50 €; gasto total previsto: `r pct(sum(vx$oof$pred) / sum(vx$oof$real) - 1, 1)`.
-**Kaggle (pública): `r num(pub[["final_dist"]], 2)` €, 2.º de 5.**
+**KPI de negocio** (CV): en el 5 % más caro, RMSE de `r num(caro_x$rmse, 0)` € (se queda
+`r num(caro_x$error_medio, 0)` € corto de media).
+
+**Kaggle (pública): `r num(pub[["final_dist"]], 2)` €.**
 
 :::
 ::: {.column width="54%"}
 
-```{r ganador-sobreajuste, fig.width = 4.2, fig.height = 3.1}
+```{r ganador-sobreajuste, fig.width = 4.2, fig.height = 2.8}
 sa_reg <- sa |> slice_max(rmse_train, n = 1, with_ties = FALSE)
 sa_prof <- sa |> filter(str_detect(config, "^prof\\. 8")) |> slice_min(rmse_train, n = 1, with_ties = FALSE)
 ggplot(sa, aes(rmse_train, rmse_cv)) +
@@ -249,8 +245,10 @@ ggplot(sa, aes(rmse_train, rmse_cv)) +
 ::::::
 
 \bclave
-**No hay sobreajuste dañino**: las configuraciones con menos diferencia entre train y test interno
-predicen peor (infraajuste). Se eligió el mínimo del error en test interno, no de la diferencia.
+**Train muy por debajo del test interno** (`r num(k_tr[["rmse"]], 0)` frente a
+`r num(k_cv[["rmse"]], 0)` €), como en todos los modelos flexibles: parte del gasto es ruido
+impredecible. **Pero no está sobreajustado**: con menos complejidad (infraajuste) o con más
+(sobreajuste), el error en test interno sube. **Está en el punto óptimo.**
 \eclave
 
 ## 6 · XGBoost ganador: dónde acierta y dónde falla
@@ -262,13 +260,12 @@ v_tramos_fig(vx)
 \bclave
 Acierta bien los viajes normales: la mitad, con menos de `r num(vx$contexto$abs_q[["50%"]], 0)` € de
 error. El límite está en el 5 % más caro: concentra el **`r pct(caro_x$parte_error, 0)` del error
-cuadrático** y se predice `r num(caro_x$error_medio, 0)` € por debajo de media. En su mayor parte no
-lo explica ninguna variable: dos viajes iguales en la encuesta pueden gastar 1.000 y 4.000 €.
+cuadrático** y se predice `r num(caro_x$error_medio, 0)` € por debajo de media.
 \eclave
 
 ## 6 · XGBoost ganador: qué ha aprendido
 
-```{r ganador-pdp, fig.width = 9, fig.height = 3.2}
+```{r ganador-pdp, fig.width = 9, fig.height = 2.9}
 pd_n <- pd$noches$parcial |> filter(grupo == "Todos los viajes")
 p_imp <- v_importancia(vx, "ganancia") + theme_minimal(base_size = 8) +
   theme(legend.position = "top") + labs(title = "Importancia (ganancia)")
@@ -289,6 +286,7 @@ gridExtra::grid.arrange(p_imp, p_noches, p_destino, ncol = 3, widths = c(1.15, 0
 ```
 
 \footnotesize
+\separar{6pt}
 
 - **Importancia**: la escala del viaje (distancia, noches y alojamiento);
   `r sum(head(vx$importancia$nueva, 10))` de las 10 primeras variables son creadas (en naranja).
@@ -327,7 +325,7 @@ tribble(
 mejora al mejor modelo si **se equivocan en viajes distintos**. Pesos:
 `r paste(paste0(sl_corto[names(sl_con_peso)], " ", pct(sl_con_peso, 0)), collapse = ", ")`. Baja el
 RMSE `r num(sl_mx$mejora, 1)` €, pero solo en `r sl_mx$folds_mejora` de 5 *folds*: no es el modelo
-final, sino el segundo envío final (siguiente diapositiva).
+final, sino el segundo envío final.
 \eclave
 
 ## 6 · XGBoost ganador frente al SuperLearner
@@ -341,6 +339,12 @@ sl_bt <- replicate(2000, {
 })
 sl_ic <- quantile(sl_bt, c(0.025, 0.975))
 pct_tex <- function(x, d = 0) str_replace(pct(x, d), "%", "\\\\%")
+# Nota privada de Kaggle: «[pendiente]» en rojo mientras priv (presentacion.Rmd) sea NA
+f_priv <- function(m) {
+  if (is.na(priv[[m]])) return(tex("[pendiente]"))
+  mejor <- !anyNA(priv) && priv[[m]] == min(priv)
+  paste0(if (mejor) "\\textbf{" else "{", num(priv[[m]], 2), " €}", if (mejor) " (mejor nota)" else "")
+}
 ```
 
 \renewcommand{\arraystretch}{1.1}
@@ -357,6 +361,7 @@ tribble(
            " a ", if (sl_ic[2] > 0) "+" else "", num(sl_ic[2], 1), " € (incluye el 0)"),
   "Kaggle (pública)", paste0("\\textbf{", num(pub[["final_dist"]], 2), " €} (mejor nota)"),
     paste(num(pub[["sl_dist"]], 2), "€"),
+  "Kaggle (privada)", f_priv("final_dist"), f_priv("sl_dist"),
   "Monotonía (noches)", "\\textbf{Garantizada}", "No garantizada",
   "Interpretación", "\\textbf{Importancia y dependencia parcial}", "Media ponderada de 4 modelos",
   "Envío final", "Modelo final", "Segundo envío"
@@ -369,6 +374,5 @@ tribble(
 
 \bclave
 **El SuperLearner tiene la mejor puntuación interna**, pero su ventaja no es consistente y no cumple
-la regla fijada de antemano: **el XGBoost es el modelo final**; el SuperLearner, el segundo envío
-(Kaggle cuenta el mejor de los dos).
+la regla fijada de antemano: **el XGBoost es el modelo final**.
 \eclave

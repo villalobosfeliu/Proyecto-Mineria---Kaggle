@@ -34,6 +34,10 @@
 \newcommand{\bclave}{\begin{clave}}
 \newcommand{\eclave}{\end{clave}}
 
+% Más espacio entre los puntos de una lista: \separar{6pt} antes de la lista. Vale hasta el final
+% de la diapositiva (o de la columna): cambia \tightlist, que pandoc pone al principio de cada lista.
+\newcommand{\separar}[1]{\renewcommand{\tightlist}{\setlength{\itemsep}{#1}\setlength{\parskip}{0pt}}}
+
 % Cajas del diagrama del flujo de trabajo
 \tikzset{
   paso/.style={draw=azul, fill=azul!8, rounded corners=2pt, align=center, text width=#1,

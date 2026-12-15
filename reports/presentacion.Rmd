@@ -26,12 +26,13 @@ knitr::opts_chunk$set(fig.width = 7, fig.height = 3, out.width = "100%", fig.ali
 grupo     <- "G4"
 kaggle_id <- "Grupo 4"
 github    <- "https://github.com/villalobosfeliu/Proyecto-Mineria---Kaggle"
+grado     <- "Doble grado en Estadística y Economía"   # el mismo para los cuatro
 equipo <- tribble(
-  ~Integrante,        ~Grado,                                  ~Email,
-  "Diego Villalobos", "Doble grado en Estadística y Economía", "dvillafe15@alumnes.ub.edu",
-  "Lluc González",    "Doble grado en Estadística y Economía", "llgonzas10@alumnes.ub.edu",
-  "Ferran Muñoz",     "Doble grado en Estadística y Economía", "ferranmr9229@gmail.com",
-  "Mario Sánchez",    "Doble grado en Estadística y Economía", "msanchfu25@alumnes.ub.edu"
+  ~Integrante,        ~Email,
+  "Diego Villalobos", "dvillafe15@alumnes.ub.edu",
+  "Lluc González",    "llgonzas10@alumnes.ub.edu",
+  "Ferran Muñoz",     "ferranmr9229@gmail.com",
+  "Mario Sánchez",    "msanchfu25@alumnes.ub.edu"
 )
 resp <- c(negocio = "Todos", datos = "Lluc y Mario", preparacion = "Lluc y Mario",
           modelado = "Diego y Ferran", evaluacion = "Diego y Ferran", despliegue = "Todos")
@@ -42,12 +43,12 @@ tex <- function(x) {
   if_else(str_starts(x, "\\["), paste0("\\textcolor{red}{", x, "}"), x)
 }
 leer  <- function(f) readRDS(here("data", "processed", f))
-tabla <- function(d, align = NULL, size = 8, escala = FALSE, escape = TRUE) {
-  kable(d, format = "latex", booktabs = TRUE, align = align, linesep = "", escape = escape) |>
+tabla <- function(d, align = NULL, size = 8, escala = FALSE, escape = TRUE, linesep = "") {
+  kable(d, format = "latex", booktabs = TRUE, align = align, linesep = linesep, escape = escape) |>
     kableExtra::kable_styling(font_size = size, position = "center",
                               latex_options = if (escala) "scale_down" else "basic")
 }
-git_src <- function(f) paste0("\\href{", github, "/blob/main/", f, "}{\\texttt{", str_replace_all(f, "_", "\\\\_"), "}}")
+git_src <- function(f, texto = f) paste0("\\href{", github, "/blob/main/", f, "}{\\texttt{", str_replace_all(texto, "_", "\\\\_"), "}}")
 
 # ---- Resultados --------------------------------------------------------------------
 d01 <- leer("01_datos.rds"); d02 <- leer("02_datos.rds"); d03 <- leer("03_datos.rds"); d05 <- leer("05_datos.rds")
@@ -81,6 +82,9 @@ grupos   <- tr |> select(ID, grupo_dup)
 # Notas públicas de Kaggle (submissions/registro.md)
 pub <- c(baseline = 243.98, rf = 199.67, tweedie = 202.52, ec_sin_ajustar = 197.41, ec = 200.86,
          final = 190.81, superlearner = 191.83, final_dist = 177.31, sl_dist = 184.02)
+# Notas privadas de los dos envíos finales: Kaggle las publica al cerrar la competición.
+# Mientras sean NA, la presentación muestra «[pendiente]» en rojo.
+priv <- c(final_dist = NA, sl_dist = NA)
 
 # SuperLearner: predicciones fuera de fold de la combinación (pesos de los otros 4 folds)
 sl_mod <- c(xgb = "XGBoost ganador", xgb_cuadratico = "XGBoost error cuadrático", rf = "Random forest ajustado",

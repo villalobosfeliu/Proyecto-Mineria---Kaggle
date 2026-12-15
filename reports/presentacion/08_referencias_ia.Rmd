@@ -21,6 +21,7 @@
 :::
 ::: {.column width="38%"}
 \scriptsize
+\separar{7pt}
 **Declaración del uso de la IA**
 
 - **Herramienta**: Claude (Anthropic), a través de Claude Code.
