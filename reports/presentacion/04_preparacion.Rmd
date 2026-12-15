@@ -1,0 +1,34 @@
+## 4 · Preparación para el modelado
+
+\begin{center}
+\begin{tikzpicture}[node distance=4mm and 3.2mm,
+  caja/.style={draw=azul, fill=azul!8, rounded corners=2pt, align=center, text width=2.3cm,
+               minimum height=11mm, inner sep=2.5pt, font=\scriptsize,
+               execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000}}]
+\node[caja] (t1) {\textbf{Train}\\`r num(n_train, 0)` viajes con gasto};
+\node[caja, below=7mm of t1] (t2) {\textbf{Test}\\`r num(n_test, 0)` viajes sin gasto};
+\node[caja, fill=gris!10, draw=gris, anchor=east] (d) at ($(t1.west)!0.5!(t2.west) + (-3.2mm,0)$) {\textbf{Datos de Kaggle}\\`r num(n_train + n_test, 0)` viajes};
+\node[caja, right=of t1] (f) {\textbf{5 \emph{folds}} por grupos de duplicados, fijos para todo};
+\node[caja, right=of f] (c) {\textbf{×5}: train interno (4 \emph{folds}) y test interno (1 \emph{fold})};
+\node[caja, right=of c] (m) {Predicciones fuera de \emph{fold}: \textbf{RMSE y KPIs} → se elige};
+\node[caja, below=7mm of c] (fin) {\textbf{Modelo elegido}, entrenado con todo train};
+\node[caja, below=7mm of m, fill=gris!10, draw=gris] (k) {\textbf{Kaggle}: pública ≈ 50 \%, privada ≈ 50 \%};
+\draw[flecha] (d) -- (t1); \draw[flecha] (d) -- (t2);
+\draw[flecha] (t1) -- (f); \draw[flecha] (f) -- (c); \draw[flecha] (c) -- (m);
+\draw[flecha] (m.south) -- ++(0,-3mm) -| (fin.north);
+\draw[flecha] (t2) -- (fin); \draw[flecha] (fin) -- (k);
+\end{tikzpicture}
+\end{center}
+
+\footnotesize
+\separar{7pt}
+
+- **Validación**: hiperparámetros, variables y modelo se eligen con esta validación cruzada (el
+  SuperLearner, con validación cruzada **anidada**); se adopta un cambio si baja el RMSE más de 1 €.
+  La nota pública no decide (con 755 viajes, ±10 € de ruido).
+- **Predictoras candidatas**: las `r length(p05)` de la base preprocesada (viaje, destino,
+  alojamiento, transporte, actividades, viajero, valoración y las 12 creadas): factores en el
+  *random forest*; *one-hot* en el XGBoost y el GLM; una selección de 16 (categorías raras
+  agrupadas) en el GAM, el SVR y el kNN.
+- **Balanceo**: no aplica (regresión). La asimetría del gasto no se corrige recortando: se usa una
+  pérdida adecuada (Tweedie).

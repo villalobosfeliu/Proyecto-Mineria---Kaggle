@@ -1,0 +1,96 @@
+## 5 · Todos los modelos probados, con sus KPI
+
+\setlength{\tabcolsep}{4pt}
+
+```{r resumen-modelos}
+base <- tibble(ID = sl_o$ID, real = sl_y, fold = sl_f)
+p_de <- function(oof, col = "pred") oof[[col]][match(base$ID, oof$ID)]
+nulo <- sapply(seq_along(base$real), \(i) mean(base$real[base$fold != base$fold[i]]))
+corte <- quantile(base$real, 0.95)
+modelos <- list(
+  "Modelo nulo (media)"       = list(p = nulo),
+  "RF por defecto (baseline)" = list(p = p_de(vb$oof), tr = v_r(vb, "in_sample"), kg = pub[["baseline"]]),
+  "RF ajustado"               = list(p = p_de(vr$oof), tr = v_r(vr, "in_sample"), kg = pub[["rf"]], anterior = TRUE),
+  "GLM penalizado"            = list(p = sl_o$glm),
+  "GAM Tweedie"               = list(p = sl_o$gam),
+  "SVR gaussiano"             = list(p = sl_o$svr),
+  "kNN"                       = list(p = sl_o$knn),
+  "XGB error cuadrático"      = list(p = sl_o$xgb_cuadratico, kg = pub[["ec"]], anterior = TRUE),
+  "XGB Tweedie sin monotonía" = list(p = p_de(xg_oof), kg = pub[["tweedie"]], anterior = TRUE),
+  "XGBoost ganador"           = list(p = p_de(vx$oof), tr = v_r(vx, "in_sample"), kg = pub[["final_dist"]]),
+  "SuperLearner"              = list(p = sl_pred, kg = pub[["sl_dist"]])
+)
+imap(modelos, \(m, n) {
+  k <- kpis(base$real, m$p)
+  caro <- base$real >= corte
+  tibble(Modelo = n,
+         `RMSE train` = if (is.null(m$tr)) "—" else num(m$tr, 1),
+         `RMSE CV` = num(k[["rmse"]], 1), MAE = num(k[["mae"]], 1), MAPE = paste(num(k[["mape"]], 1), "%"),
+         `R²` = num(if (abs(k[["r2"]]) < 0.0005) 0 else k[["r2"]], 3),
+         Sesgo = num(if (abs(k[["me"]]) < 0.05) 0 else k[["me"]], 1),
+         `RMSE 5 % caro` = num(rmse(base$real[caro], m$p[caro]), 0),
+         Kaggle = if (is.null(m$kg)) "—" else paste0(num(m$kg, 2), if (isTRUE(m$anterior)) "*" else ""))
+}) |>
+  list_rbind() |>
+  tabla(align = "lrrrrrrrr", size = 8.5, escala = TRUE) |>
+  kableExtra::row_spec(10, bold = TRUE) |>
+  kableExtra::row_spec(11, italic = TRUE, color = "azul")
+```
+
+\scriptsize
+KPIs en validación cruzada; Kaggle: nota pública (\* de una versión anterior, sin la distancia).
+
+## 5 · Cómo mejoró cada modelo en el 5 % de viajes más caros
+
+```{r s05-modelos-caros, fig.width = 7.6, fig.height = 2.9}
+# Mismas predicciones fuera de fold que la tabla anterior (modelos, base), en el orden en
+# que se fue mejorando el modelo, y los mismos tramos de gasto real que la valoración del
+# informe (src/09_valoracion.R: cuartiles y percentil 95).
+evolucion <- c("RF por defecto (baseline)", "RF ajustado", "XGB error cuadrático",
+               "XGBoost ganador", "SuperLearner")
+corto_mc <- c("Baseline", "RF ajustado", "XGB cuadrático", "XGBoost ganador", "SuperLearner")
+tramos_mc <- c("25 % más baratos", "25-50 %", "50-75 %", "75-95 %", "5 % más caros")
+tramo_mc <- cut(base$real, quantile(base$real, c(0, .25, .5, .75, .95, 1)),
+                include.lowest = TRUE, labels = tramos_mc)
+mc <- imap(modelos[evolucion], \(m, n) {
+  tibble(e2 = (m$p - base$real)^2, tramo = tramo_mc) |>
+    summarise(viajes = n(), rmse = sqrt(mean(e2)), sse = sum(e2), .by = tramo) |>
+    mutate(modelo = corto_mc[match(n, evolucion)], parte_error = sse / sum(sse))
+}) |>
+  list_rbind() |>
+  mutate(modelo = factor(modelo, corto_mc), tramo = factor(tramo, tramos_mc))
+colores_mc <- c("Baseline" = "grey80", "RF ajustado" = "grey55", "XGB cuadrático" = "#9DBBD6",
+                "XGBoost ganador" = "steelblue", "SuperLearner" = "darkorange")
+# Izquierda: parte del error cuadrático de cada tramo, por modelo
+p_mc1 <- ggplot(mc, aes(tramo, parte_error, fill = modelo)) +
+  geom_col(position = position_dodge(width = 0.85), width = 0.8) +
+  scale_y_continuous(labels = \(x) pct(x, 0), expand = expansion(mult = c(0, 0.05))) +
+  scale_x_discrete(labels = \(x) str_wrap(x, 9)) +
+  scale_fill_manual(values = colores_mc) +
+  labs(x = "Tramo de gasto real", y = "Parte del error cuadrático", fill = NULL,
+       title = "Dónde está el error") +
+  theme_minimal(base_size = 8.5) +
+  theme(legend.position = "top", legend.key.size = unit(3, "mm"), panel.grid.major.x = element_blank(),
+        panel.grid.minor = element_blank(), plot.title = element_text(size = 8.5, colour = "grey30"))
+# Derecha: RMSE en el 5 % más caro, por modelo (la evolución)
+mc_caro <- filter(mc, tramo == "5 % más caros")
+p_mc2 <- ggplot(mc_caro, aes(rmse, fct_rev(modelo), fill = modelo)) +
+  geom_col(width = 0.65, show.legend = FALSE) +
+  geom_text(aes(label = paste0(num(rmse, 0), " € · ", pct(parte_error, 0))),
+            hjust = -0.08, size = 2.5) +
+  scale_x_continuous(limits = c(0, max(mc_caro$rmse) * 1.45), expand = c(0, 0),
+                     breaks = seq(0, 800, 200)) +
+  scale_fill_manual(values = colores_mc) +
+  labs(x = "RMSE en el 5 % más caro (€)", y = NULL,
+       title = "Cuánto se equivoca en esos viajes\n(RMSE · parte del error)") +
+  theme_minimal(base_size = 8.5) +
+  theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
+        plot.title = element_text(size = 8.5, colour = "grey30"))
+gridExtra::grid.arrange(p_mc1, p_mc2, ncol = 2, widths = c(1.5, 1.1))
+mc_b <- filter(mc_caro, modelo == "Baseline"); mc_x <- filter(mc_caro, modelo == "XGBoost ganador")
+```
+
+\bclave
+El 5 % más caro pasa de `r num(mc_b$rmse, 0)` € a `r num(mc_x$rmse, 0)` € de RMSE, pero sigue
+concentrando el `r pct(mc_x$parte_error, 0)` del error.
+\eclave

@@ -1,0 +1,16 @@
+## Conclusiones
+
+\small
+**Modelo ganador: XGBoost Tweedie monótono y corregido**, con un RMSE de `r num(v_r(vx, "cv"), 1)` €
+en validación cruzada.
+
+\separar{9pt}
+
+- **Lo que más mejoró el modelo fue entender el gasto**, no complicar el algoritmo: la distancia,
+  la pérdida Tweedie (el gasto se forma multiplicando) y la monotonía en las noches.
+- **El límite está en los viajes caros**: el 5 % más caro concentra el
+  `r pct(caro_x$parte_error, 0)` del error y no lo explica ninguna variable de la encuesta.
+- **La validación cruzada por grupos permite decidir y defender cada paso**; la nota pública, con
+  755 viajes, solo comprueba que todo funciona.
+- **No todo lo razonable mejora** (regularización, tarifas medias, plantilla robusta), **ni todo lo
+  que mejora es consistente** (el SuperLearner) **ni tiene sentido** (la satisfacción).

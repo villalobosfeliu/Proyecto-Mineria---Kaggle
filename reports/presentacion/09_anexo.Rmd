@@ -1,0 +1,430 @@
+# Anexo
+
+## Anexo · El código en GitHub: mapa de los scripts
+
+```{r anexo-codigo}
+# Un script por paso, en la carpeta src/ del repositorio; el nombre es un enlace al GitHub
+scripts <- tribble(
+  ~f,                           ~`Qué hace`,
+  "00_funciones.R",             "Funciones comunes y modelo final",
+  "01_carga.R",                 "Carga y diagnóstico inicial",
+  "02_limpieza.R",              "Limpieza y reglas de negocio",
+  "03_outliers.R",              "Valores atípicos",
+  "04_missings.R",              "Valores perdidos",
+  "05_features.R",              "Variables nuevas (\\emph{wrapper})",
+  "05b_seleccion_embedded.R",   "Selección por importancia",
+  "05c_distancia.R",            "Distancia en km",
+  "06_validacion.R",            "\\emph{Folds} de validación cruzada",
+  "07_baseline.R",              "Baseline (RF por defecto)",
+  "08_modelo_rf.R",             "Random forest ajustado",
+  "08_modelo_xgb.R",            "XGBoost, ajuste por etapas",
+  "08b_curva_arboles.R",        "Árboles del random forest",
+  "08c_viajes_caros.R",         "Viajes caros y estabilidad",
+  "08d_efecto_noches.R",        "Monotonía en las noches",
+  "08e_dependencia_parcial.R",  "Dependencia parcial",
+  "08f_sobreajuste.R",          "Sobreajuste",
+  "09_valoracion.R",            "KPIs de los modelos",
+  "10_superlearner.R",          "SuperLearner",
+  "11_revision_preprocesado.R", "Revisión del preprocesado",
+  "12_variables_xgb.R",         "Variables para el XGBoost",
+  "13_distancia.R",             "Efecto de la distancia",
+  "14_sin_satisfaccion.R",      "Modelo sin la satisfacción",
+  "15_curva_modelo_final.R",    "Curva del modelo ganador"
+) |>
+  mutate(Script = map_chr(f, \(x) git_src(paste0("src/", x), x)), .before = 1) |>
+  select(-f)
+```
+
+```{r anexo-codigo-tabla}
+# Las dos mitades, una al lado de la otra en una sola tabla (así tienen la misma letra)
+bind_cols(scripts[1:12, ], scripts[13:24, ], .name_repair = "minimal") |>
+  tabla(align = "llll", size = 8, escala = TRUE, escape = FALSE)
+```
+
+\scriptsize
+Todos en la carpeta `src/` del GitHub; los nombres son enlaces. `00_funciones.R` reúne la validación
+cruzada, los KPIs y el modelo final (`XGB_TWEEDIE`). Informe y presentación, en `reports/`; envíos a
+Kaggle, en `submissions/`. Los datos de Kaggle no se suben al repositorio.
+
+## Anexo · Random forest: baseline y ajustado
+
+:::::: {.columns}
+::: {.column width="50%"}
+\footnotesize
+
+- **Estrategia**: baseline por defecto (500 árboles, `mtry` = 9) y rejilla de `mtry` × hoja mínima
+  (24 modelos) con validación cruzada; 500 árboles bastan (error OOB estable).
+- **Predictores**: los factores, tal cual (`ranger`); el log del gasto como objetivo empeora
+  (`r num(mod_rmse("log"), 1)` frente a `r num(mod_rmse("^Random Forest \\(euros"), 1)` €).
+- **Resultados**: con `mtry` = 9 las noches solo entran en 1 de cada 10 cortes; con 60 y hojas de
+  un viaje:
+
+```{r rf-kpis}
+tibble(Modelo = c("Baseline", "Ajustado"),
+       `RMSE train` = num(c(v_r(vb, "in_sample"), v_r(vr, "in_sample")), 1),
+       `RMSE OOB` = num(c(v_r(vb, "oob"), v_r(vr, "oob")), 1),
+       `RMSE CV` = num(c(v_r(vb, "cv"), v_r(vr, "cv")), 1),
+       `R² CV` = pct(c(vb$contexto$r2, vr$contexto$r2), 1)) |>
+  tabla(align = "lrrrr", size = 9, escala = TRUE)
+```
+
+:::
+::: {.column width="50%"}
+
+```{r rf-rejilla, fig.width = 3.8, fig.height = 2.9}
+aj$rejilla |>
+  ggplot(aes(mtry, rmse_cv, colour = factor(min_node))) +
+  geom_line() + geom_point(size = 1.5) +
+  scale_x_continuous(breaks = unique(aj$rejilla$mtry)) +
+  labs(x = "mtry (variables candidatas en cada corte)", y = "RMSE CV (€)", colour = "Hoja mínima",
+       title = "Rejilla (sin las variables nuevas)") +
+  theme_minimal(base_size = 9) + theme(legend.position = "top", plot.title = element_text(size = 9))
+```
+
+:::
+::::::
+
+## Anexo · Lo que aportó cada paso
+
+```{r anexo-progreso, fig.width = 7.6, fig.height = 3.2}
+hitos <- tribble(
+  ~paso, ~rmse, ~familia,
+  "Random forest por defecto (baseline)", v_r(vb, "cv"), "Random forest",
+  "Ajuste de mtry y de la hoja mínima", aj$cv_final$rmse, "Random forest",
+  "+ 10 variables creadas", fea$rmse_final, "Random forest",
+  "+ distancia en km", v_r(vr, "cv"), "Random forest",
+  "XGBoost Tweedie ajustado", xg_m("^XGBoost Tweedie ajustado"), "XGBoost",
+  "+ monotonía en las noches", xg_m("Tweedie monótono$"), "XGBoost",
+  "+ reajuste con la restricción", xg_m("reajustado"), "XGBoost",
+  "+ corrección del sesgo = modelo ganador", v_r(vx, "cv"), "XGBoost",
+  "SuperLearner (no se adopta)", sl_mx$rmse_cv, "Combinación"
+) |>
+  mutate(antes = lag(rmse), dif = rmse - antes, paso = fct_rev(fct_inorder(paso)),
+         familia = factor(familia, c("Random forest", "XGBoost", "Combinación")),
+         x_etiqueta = pmax(rmse, coalesce(antes, rmse)),
+         etiqueta = paste0(num(rmse, 1), " €", if_else(is.na(dif), "", paste0("   (", num(dif, 1), ")"))))
+ggplot(hitos, aes(rmse, paso, colour = familia)) +
+  geom_segment(aes(x = antes, xend = rmse, yend = paso), colour = "grey70", na.rm = TRUE,
+               arrow = arrow(length = unit(1.4, "mm"), type = "closed")) +
+  geom_point(size = 2.6) +
+  geom_text(aes(x = x_etiqueta, label = etiqueta), hjust = -0.12, size = 3, show.legend = FALSE) +
+  scale_colour_manual(values = c("Random forest" = "grey45", "XGBoost" = "steelblue", "Combinación" = "darkorange")) +
+  scale_x_continuous(limits = c(145, 250), breaks = seq(150, 225, 25)) +
+  labs(x = "RMSE de validación cruzada (€)", y = NULL, colour = NULL,
+       title = paste0("Modelo nulo (predecir siempre la media): ", num(val$rmse_nulo, 0), " €")) +
+  theme_minimal(base_size = 10) +
+  theme(legend.position = "top", panel.grid.minor = element_blank(),
+        plot.title = element_text(size = 9, colour = "grey30"))
+```
+
+## Anexo · La restricción de monotonía en las noches
+
+```{r anexo-mono-setup, include = FALSE}
+vn_b <- function(m, campo) vn$bajadas[[campo]][vn$bajadas$modelo == m]
+vn_ej_id <- vn$ice |> filter(modelo == "Sin restricción") |> arrange(ID, noches) |> group_by(ID) |>
+  summarise(bajada = max(-diff(pred))) |> slice_max(bajada, n = 1) |> pull(ID)
+vn_ej <- vn$ice |> filter(ID == vn_ej_id)
+```
+
+:::::: {.columns}
+::: {.column width="50%"}
+
+```{r anexo-mono-ejemplo, fig.width = 3.7, fig.height = 2.8}
+ggplot(vn_ej, aes(noches, pred, colour = modelo)) +
+  geom_line(linewidth = 0.9) +
+  geom_vline(xintercept = unique(vn_ej$NPERNOC_real), linetype = "dashed", colour = "grey50") +
+  scale_colour_manual(values = c("Sin restricción" = "grey55", "Con monotonía en noches" = "steelblue"),
+                      labels = c("Sin restricción" = "Sin restricción", "Con monotonía en noches" = "Con restricción")) +
+  scale_y_continuous(labels = \(x) num(x, 0)) +
+  labs(x = "Noches", y = "Gasto previsto (€)", colour = NULL, title = "Un mismo viaje cambiando solo las noches") +
+  theme_minimal(base_size = 9) + theme(legend.position = "top", plot.title = element_text(size = 9))
+```
+
+:::
+::: {.column width="50%"}
+
+```{r anexo-mono-profundidad, fig.width = 3.7, fig.height = 2.8}
+bind_rows(xg_tw$rejilla_arbol |> mutate(restriccion = "Sin restricción"),
+          xg$reajuste$rejilla_arbol |> mutate(restriccion = "Con restricción")) |>
+  filter(min_child_weight == 1) |>
+  mutate(restriccion = factor(restriccion, levels = c("Sin restricción", "Con restricción"))) |>
+  ggplot(aes(factor(max_depth), rmse_cv, colour = restriccion, group = restriccion)) +
+  geom_line() + geom_point(size = 2) +
+  geom_text(aes(label = num(rmse_cv, 1), vjust = if_else(restriccion == "Sin restricción", -0.9, 1.8)),
+            size = 2.6, show.legend = FALSE) +
+  scale_colour_manual(values = c("grey55", "steelblue")) +
+  scale_y_continuous(expand = expansion(mult = 0.15)) +
+  labs(x = "Profundidad de los árboles", y = "RMSE CV (€)", colour = NULL,
+       title = "La restricción ayuda más cuanto más profundos") +
+  theme_minimal(base_size = 9) + theme(legend.position = "top", plot.title = element_text(size = 9))
+```
+
+:::
+::::::
+
+\small
+Sin ella, el `r pct(vn_b("Sin restricción", "viajes_con_bajada"), 0)` de los viajes tiene alguna bajada
+absurda al añadir noches (hasta `r num(vn_b("Sin restricción", "bajada_max"), 0)` €).
+
+## Anexo · La corrección del sesgo
+
+```{r anexo-sesgo, fig.width = 7.2, fig.height = 2.7}
+xg_dec <- function(p, nombre) {
+  tibble(real = xg_oof$real, pred = p) |> mutate(decil = ntile(pred, 10)) |>
+    group_by(decil) |> summarise(pred = mean(pred), real = mean(real)) |>
+    mutate(modelo = nombre, cociente = real / pred)
+}
+bind_rows(xg_dec(xg_oof$pred_monotono, "Tweedie sin corregir"),
+          xg_dec(xg_oof$pred_calibrado, "Tweedie corregida (modelo ganador)"),
+          xg_dec(xg_oof$pred_cuadratico, "Error cuadrático")) |>
+  mutate(modelo = fct_inorder(modelo)) |>
+  ggplot(aes(decil, cociente, colour = modelo)) +
+  geom_hline(yintercept = 1, linetype = "dashed") +
+  geom_line() + geom_point() +
+  scale_colour_manual(values = c("grey55", "steelblue", "darkorange")) +
+  scale_x_continuous(breaks = 1:10, labels = c("Más baratos", 2:9, "Más caros")) +
+  scale_y_continuous(labels = \(x) pct(x, 0)) +
+  labs(x = "Décimo de los viajes según su predicción", y = "Gasto real / predicción", colour = NULL) +
+  theme_minimal(base_size = 9) + theme(legend.position = "top")
+```
+
+\small
+La Tweedie predice de media `r num(xg$calibracion$sesgo_sin, 1)` € por debajo: se multiplican todas
+las predicciones por un único factor estimado fuera de *fold* (× `r num(XGB_TWEEDIE$calibracion, 4)`).
+
+## Anexo · Lo que se probó y no se adoptó
+
+```{r anexo-descartes}
+vc_ref <- vc$intentos |> filter(str_starts(intento, "Referencia"))
+vc_i <- function(p) vc$intentos$rmse_cv[str_detect(vc$intentos$intento, p)][1] - vc_ref$rmse_cv
+xrob <- xg$robusta$tabla
+tibble(
+  Alternativa = c("Error cuadrático como pérdida", "Logaritmo del gasto como objetivo",
+                  "Offset de escala (noches o persona-noches)", "Tarifa media por categoría",
+                  "Regularización gamma, lambda y alpha", "Plantilla robusta del laboratorio",
+                  "Tasa de aprendizaje 0,01"),
+  Resultado = c(paste0("+", num(xg$ajustes$cuadratico$cv_final$rmse - xg_tw$cv_final$rmse, 1), " €"),
+                paste0("+", num(mod_rmse("log") - mod_rmse("^Random Forest \\(euros"), 1), " € (bosque)"),
+                paste0("+", num(vc_i("Offset de noches"), 0), " y +", num(vc_i("Offset de persona"), 0), " €"),
+                paste0("+", num(vc_i("^Variables de tarifa"), 1), " €"),
+                paste0(num(xg$regularizacion$rmse - xg$regularizacion$rmse_antes, 1), " € (< 1 €)"),
+                paste0("+", num(xrob$rmse_con[str_detect(xrob$version, "parámetros")] -
+                                  xrob$rmse_con[str_detect(xrob$version, "Tweedie")], 1), " €"),
+                paste0("+", num(xg_tw$eta$rmse_cv[xg_tw$eta$eta == 0.01] - xg_tw$eta$rmse_cv[xg_tw$eta$eta == 0.02], 1), " €")),
+  `Por qué no funciona` = c(
+    "Suma euros en lugar de multiplicar; peor en todos los tramos",
+    "Predice algo parecido a la mediana, y el RMSE mide la media",
+    "Obliga al gasto a crecer en proporción a las noches",
+    "El modelo ya ve las categorías; el suavizado borra las raras",
+    "Frena las correcciones con pocos viajes: los caros son esos",
+    "log(1 + gasto) y pseudo-Huber: ignora los viajes extremos",
+    "Con pasos la mitad de cortos no llega al error de 0,02")
+) |>
+  tabla(align = "lrl", size = 8) |>
+  kableExtra::column_spec(1, width = "4.4cm") |>
+  kableExtra::column_spec(3, width = "6.2cm")
+```
+
+## Anexo · Tratamientos de los gastos extremos
+
+```{r anexo-atipicos}
+out_res$opciones |>
+  transmute(`Tratamiento` = opcion, `RMSE CV (€)` = num(rmse_cv, 1),
+            `Desviación entre folds` = num(sd_folds, 1),
+            `Diferencia (€)` = if_else(diferencia == 0, "—", num(diferencia, 1))) |>
+  tabla(align = "lrrr", size = 9)
+```
+
+\small
+Con el modelo de referencia (*random forest*) y los mismos *folds*; cada tratamiento solo cambia los
+viajes con los que se entrena. Eliminar o recortar los gastos extremos hace que el modelo deje de
+ver viajes caros reales y los prediga muy por debajo; ponderar con Huber queda dentro del ruido.
+
+## Anexo · La satisfacción con el viaje
+
+:::::: {.columns}
+::: {.column width="52%"}
+\small
+
+- **Se conoce después del viaje**: es un resultado del viaje, como el gasto, no una
+  característica suya.
+- **No explica el gasto**: estar más satisfecho no hace gastar más (correlación de
+  `r num(cor(sat$GRADO_SATISF, sat$GASTOFI_TOTAL), 2)`).
+- **Se mantiene, con la conformidad del profesor**: el test también la tiene. Pesa un
+  `r pct(sat_imp$parte, 1)` de la ganancia (puesto `r sat_imp$puesto` de `r nrow(vx$importancia)`).
+
+:::
+::: {.column width="48%"}
+
+```{r anexo-satisf}
+s14$semillas |>
+  transmute(Semilla = semilla, `Con ella (€)` = num(con, 2), `Sin ella (€)` = num(sin, 2),
+            `Diferencia (€)` = num(dif, 2)) |>
+  tabla(align = "rrrr", size = 8.5, escala = TRUE)
+```
+
+\scriptsize
+El XGBoost ganador con y sin la satisfacción (`src/14_sin_satisfaccion.R`): quitarla cuesta
+`r num(mean(s14$semillas$dif), 1)` € de media.
+
+:::
+::::::
+
+```{r anexo-kaggle-setup, include = FALSE}
+leer_env <- function(f, actual) if (file.exists(here("data", "processed", f))) leer(f) else actual
+cv_env <- c(baseline = mod_rmse("^Random Forest \\(euros"), rf = aj$cv_final$rmse, tweedie = 163.48,
+            ec_sin_ajustar = 168.12, ec = 166.92, final = 156.81, superlearner = 154.09,
+            final_dist = v_r(vx, "cv"), sl_dist = sl_mx$rmse_cv)
+env <- tibble(
+  envio = c("Baseline (RF por defecto)", "Random forest ajustado", "XGBoost Tweedie ajustado",
+            "XGBoost cuadrático sin ajustar", "XGBoost cuadrático ajustado",
+            "XGBoost Tweedie monótono y corregido", "SuperLearner",
+            "XGBoost ganador, con la distancia", "SuperLearner, con la distancia"),
+  cv = unname(cv_env), pub = unname(pub)) |>
+  mutate(envio = fct_inorder(envio))
+xg_oof_env <- leer_env("08x_resultados_sin_distancia.rds", xg)$oof
+xg_sim_d <- xg_oof_env |> inner_join(select(aj$oof, ID, pred_rf_env = pred), by = "ID")
+set.seed(SEMILLA)
+xg_sim <- replicate(5000, {
+  i <- sample(nrow(xg_sim_d), 755)
+  rmse(xg_sim_d$real[i], xg_sim_d$pred[i]) - rmse(xg_sim_d$real[i], xg_sim_d$pred_rf_env[i])
+})
+xg_obs <- pub[["tweedie"]] - pub[["rf"]]
+xg_e2  <- sort((xg_oof$real - xg_oof$pred_calibrado)^2, decreasing = TRUE)
+xg_conc <- tibble(viajes = seq_along(xg_e2) / length(xg_e2), error = cumsum(xg_e2) / sum(xg_e2))
+xg_parte <- function(p) xg_conc$error[which(xg_conc$viajes >= p)[1]]
+```
+
+## Anexo · Validación cruzada frente a la nota pública
+
+```{r anexo-kaggle, fig.width = 8, fig.height = 3.15}
+env |>
+  pivot_longer(c(cv, pub), names_to = "medida", values_to = "rmse") |>
+  mutate(medida = if_else(medida == "cv", "Validación cruzada", "Kaggle público")) |>
+  ggplot(aes(rmse, fct_rev(envio))) +
+  geom_line(aes(group = envio), colour = "grey75") +
+  geom_point(aes(shape = medida, colour = medida), size = 2.4) +
+  geom_text(aes(label = num(rmse, 1), colour = medida), vjust = -0.8, size = 2.5, show.legend = FALSE) +
+  scale_colour_manual(values = c("Validación cruzada" = "steelblue", "Kaggle público" = "darkorange")) +
+  labs(x = "RMSE (€)", y = NULL, colour = NULL, shape = NULL) +
+  theme_minimal(base_size = 9) + theme(legend.position = "top")
+```
+
+\small
+La pública siempre sale peor (entre `r num(min(env$pub - env$cv), 0)` y `r num(max(env$pub - env$cv), 0)` €
+más) y no ordena bien modelos cercanos: los nueve envíos del proyecto.
+
+## Anexo · Por qué la nota pública no sirve para decidir
+
+:::::: {.columns}
+::: {.column width="50%"}
+
+```{r anexo-concentracion, fig.width = 3.7, fig.height = 2.7}
+xg_marcas <- tibble(viajes = c(0.01, 0.05)) |> mutate(error = map_dbl(viajes, xg_parte))
+ggplot(xg_conc, aes(viajes, error)) +
+  geom_abline(linetype = "dashed", colour = "grey60") +
+  geom_line(colour = "steelblue", linewidth = 0.9) +
+  geom_point(data = xg_marcas, colour = "red") +
+  geom_text(data = xg_marcas, aes(label = paste0(pct(viajes, 0), " de los viajes: ", pct(error, 0), " del error")),
+            hjust = -0.08, vjust = 1.3, size = 2.6) +
+  scale_x_continuous(labels = \(x) pct(x, 0)) + scale_y_continuous(labels = \(x) pct(x, 0)) +
+  labs(x = "Viajes, del peor predicho al mejor", y = "Error cuadrático acumulado",
+       title = "Unos pocos viajes deciden el RMSE") +
+  theme_minimal(base_size = 9) + theme(plot.title = element_text(size = 9))
+```
+
+:::
+::: {.column width="50%"}
+
+```{r anexo-ruido, fig.width = 3.7, fig.height = 2.7}
+ggplot(tibble(dif = xg_sim), aes(dif)) +
+  geom_histogram(bins = 50, fill = "steelblue", colour = "white") +
+  geom_vline(xintercept = 0, colour = "grey40") +
+  geom_vline(xintercept = xg_obs, colour = "red", linewidth = 0.9) +
+  annotate("text", x = xg_obs, y = Inf, label = "Kaggle", colour = "red", vjust = 1.5, hjust = -0.15, size = 2.8) +
+  labs(x = "RMSE XGBoost − RMSE bosque (€)", y = "Muestras",
+       title = "La misma comparación en 5.000 muestras de 755 viajes") +
+  theme_minimal(base_size = 9) + theme(plot.title = element_text(size = 9))
+```
+
+:::
+::::::
+
+\small
+Con 755 viajes, la diferencia entre dos modelos varía unos `r num(sd(xg_sim), 0)` € (desviación típica)
+solo por azar. Por eso todo se decidió con la validación cruzada (`r num(n_train, 0)` viajes).
+
+## Anexo · Revisión final del preprocesado con el XGBoost
+
+```{r anexo-revision, fig.width = 7.4, fig.height = 1.9}
+pr11 |> slice(1:4) |>
+  mutate(version = str_wrap(str_remove(version, "^\\d\\. "), 40), version = fct_rev(fct_inorder(version))) |>
+  ggplot(aes(rmse_cv, version)) +
+  geom_col(fill = c("grey70", "grey70", "grey70", "steelblue"), width = 0.6) +
+  geom_text(aes(label = paste(num(rmse_cv, 1), "€")), hjust = 1.1, size = 3, colour = "white") +
+  coord_cartesian(xlim = c(140, max(pr11$rmse_cv[1:4]) + 2)) +
+  labs(x = "RMSE CV del mismo XGBoost (€)", y = NULL) +
+  theme_minimal(base_size = 10) + theme(panel.grid.minor = element_blank())
+```
+
+\small
+La limpieza y la imputación no cambian el error del XGBoost (gestiona solo los NA); toda la mejora
+viene de las variables nuevas (`r num(pr11$rmse_cv[3] - pr11$rmse_cv[4], 1)` €). De esta revisión
+salió la distancia en km.
+
+## Anexo · SuperLearner: precisión frente a diversidad
+
+```{r anexo-sl-diversidad, fig.width = 6.6, fig.height = 2.55}
+sl_d |>
+  filter(modelo != "xgb") |>
+  mutate(en_mezcla = if_else(peso > 0.01, "Recibe peso", "Peso 0"),
+         hj = case_when(modelo == "glm" ~ 1.1, modelo == "xgb_cuadratico" ~ 0.8, TRUE ~ 0.5),
+         vj = case_when(modelo == "glm" ~ 0.5, modelo == "svr" ~ 2, TRUE ~ -1)) |>
+  ggplot(aes(cor_error_xgb, rmse_cv, colour = en_mezcla)) +
+  geom_hline(yintercept = sl_d$rmse_cv[sl_d$modelo == "xgb"], linetype = "dashed", colour = "grey50") +
+  annotate("text", x = 0.62, y = sl_d$rmse_cv[sl_d$modelo == "xgb"], label = "XGBoost ganador",
+           vjust = -0.6, hjust = 0, size = 2.5, colour = "grey40") +
+  geom_point(size = 2.3) +
+  geom_text(aes(label = nombre, hjust = hj, vjust = vj), size = 2.4, show.legend = FALSE) +
+  scale_colour_manual(values = c("Recibe peso" = "steelblue", "Peso 0" = "grey60")) +
+  scale_x_continuous(limits = c(0.6, 0.95)) +
+  scale_y_continuous(expand = expansion(mult = c(0.1, 0.12))) +
+  labs(x = "Correlación de su error con el del XGBoost", y = "RMSE CV (€)", colour = NULL,
+       title = "Precisión frente a diversidad") +
+  theme_minimal(base_size = 9) + theme(legend.position = "top", plot.title = element_text(size = 9))
+```
+
+\small
+Ninguno de los modelos nuevos se acerca al XGBoost por separado, pero se equivocan en viajes más
+distintos (a la izquierda): por eso reciben peso en la combinación el SVR y el GLM.
+
+## Anexo · SuperLearner: ¿es una mejora de verdad?
+
+```{r anexo-sl, fig.width = 8.4, fig.height = 2.9}
+sl_gr <- split(seq_along(sl_y), grupos$grupo_dup[match(sl_o$ID, grupos$ID)])
+set.seed(SEMILLA)
+sl_bt <- replicate(2000, {
+  i <- unlist(sl_gr[sample.int(length(sl_gr), replace = TRUE)], use.names = FALSE)
+  rmse(sl_y[i], sl_pred[i]) - rmse(sl_y[i], sl_Z[i, "xgb"])
+})
+sl_p1 <- tibble(fold = factor(1:5), XGBoost = sl_pfx, SuperLearner = sl_pf) |>
+  ggplot(aes(y = fold)) +
+  geom_segment(aes(x = XGBoost, xend = SuperLearner, yend = fold), colour = "grey70",
+               arrow = arrow(length = unit(1.5, "mm"))) +
+  geom_point(aes(x = XGBoost, colour = "XGBoost ganador"), size = 2.3) +
+  geom_point(aes(x = SuperLearner, colour = "SuperLearner"), size = 2.3) +
+  scale_colour_manual(values = c("XGBoost ganador" = "grey50", "SuperLearner" = "steelblue")) +
+  labs(x = "RMSE (€)", y = "Fold", colour = NULL, title = "Fold a fold") +
+  theme_minimal(base_size = 9) + theme(legend.position = "top", panel.grid.minor = element_blank())
+sl_p2 <- ggplot(tibble(dif = sl_bt), aes(dif)) +
+  geom_histogram(bins = 40, fill = "steelblue", colour = "white") +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey30") +
+  labs(x = "RMSE SuperLearner − RMSE XGBoost (€)", y = "Muestras",
+       title = paste0("Bootstrap: gana en el ", pct(mean(sl_bt < 0), 0), " de las muestras")) +
+  theme_minimal(base_size = 9) + theme(panel.grid.minor = element_blank())
+gridExtra::grid.arrange(sl_p1, sl_p2, ncol = 2)
+```
+
+\small
+Baja el RMSE `r num(sl_mx$mejora, 1)` € de media, pero solo mejora en `r sl_mx$folds_mejora` de 5
+*folds*: no cumple la regla (más de 1 € y al menos 4 *folds*). Queda como segundo envío final.

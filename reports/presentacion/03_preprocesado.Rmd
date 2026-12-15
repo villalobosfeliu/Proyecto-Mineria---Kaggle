@@ -1,0 +1,168 @@
+## 3 · Preprocesado: valores perdidos y duplicados
+
+```{r perdidos-setup, include = FALSE}
+mis_X <- d03 |> select(all_of(predictores(d03)))
+mis_na <- is.na(mis_X); mis_na[d03$GRADO_SATISF_APLICA == "No", "GRADO_SATISF"] <- FALSE
+lim_dup <- lim_res$grupos_dup
+lim_ngr <- sum(lim_dup$grupos[lim_dup$filas > 1])
+lim_test <- sum(d02$set == "test" & d02$grupo_dup %in% d02$grupo_dup[d02$set == "train"])
+lim_opt <- mod_rmse("^Random Forest \\(euros") - mod_rmse("sin agrupar")
+```
+
+:::::: {.columns}
+::: {.column width="51%"}
+\small
+
+- **Estrategias**: 14 reglas separan «no aplica» de «falta»; 5 métodos de imputación, comparados
+  ocultando datos conocidos.
+- **Resultados**: NA reales en el `r pct(mean(rowSums(mis_na) > 0), 1)` de los viajes; Little
+  p = `r num(mis_res$little$p.value, 4)` y dependen del motivo → **MAR**; kNN, MIMMI y MICE imputan
+  valores imposibles.
+- **Decisiones**: **missForest**, coherente y el más preciso.
+- **Duplicados**: `r lim_ngr` grupos idénticos; **se mantienen** (también en el test), con
+  ***folds* por grupos** (si no, el RMSE sale `r num(lim_opt, 1)` € optimista).
+
+:::
+::: {.column width="49%"}
+
+```{r perdidos-tabla}
+mis_res$precision |>
+  left_join(mis_res$distribucion |> select(metodo, imposibles), by = "metodo") |>
+  full_join(mis_res$cv |> filter(!str_detect(metodo, "indicador")) |> select(metodo, rmse_cv), by = "metodo") |>
+  arrange(str_extract(metodo, "^M[0-9]")) |>
+  transmute(`Método` = str_remove(metodo, "^M[0-9] "),
+            `Imposibles` = if_else(is.na(imposibles), "—", as.character(imposibles)),
+            `Error` = if_else(is.na(error_eq_acti), "—", num(error_eq_acti, 2)),
+            `RMSE CV (€)` = num(rmse_cv, 1)) |>
+  tabla(align = "lrrr", size = 9, escala = TRUE)
+```
+
+\scriptsize
+Error: error equilibrado de la imputación de las actividades (0,5 = azar), con datos ocultados a
+propósito. El RMSE del modelo apenas cambia entre métodos: se elige por la calidad de la imputación.
+
+:::
+::::::
+
+## 3 · Preprocesado: atípicos y análisis exploratorio
+
+```{r aed-setup, include = FALSE}
+eda_tr <- leer("04_datos.rds") |> filter(set == "train") |> mutate(log_gasto = log(GASTOFI_TOTAL))
+eda_pend <- coef(lm(log_gasto ~ log(NPERNOC), data = eda_tr))[2]
+eda_rho  <- cor(eda_tr$NPERNOC, eda_tr$GASTOFI_TOTAL, method = "spearman")
+```
+
+:::::: {.columns}
+::: {.column width="54%"}
+\footnotesize
+
+- **Estrategias**: detección univariante (Tukey, Hampel, Rosner) y multivariante (Mahalanobis,
+  *Isolation Forest*, residuos); revisión caso a caso; 6 tratamientos probados con validación
+  cruzada (anexo).
+- **Resultados**:
+
+```{r atipicos-deteccion}
+out_res$decision |>
+  transmute(`Método` = str_replace_all(metodo, c("Tukey extremo: NPERNOC" = "Tukey: noches",
+                                                 "Tukey extremo: gasto" = "Tukey: gasto",
+                                                 "Isolation Forest \\(1 %\\)" = "Isolation Forest")),
+            Casos = num(detectados, 0),
+            Causa = recode(causa, "-" = "—",
+                           "Estancias largas reales (verano, 2ª residencia)" = "Estancias largas reales",
+                           "Viajes largos al extranjero, avión, hotel" = "Viajes largos al extranjero",
+                           "Hogares numerosos que viajan juntos" = "Hogares numerosos",
+                           "Gastos inusuales pero posibles" = "Gastos raros, pero posibles")) |>
+  tabla(align = "lrl", size = 8, escala = TRUE)
+```
+
+\scriptsize
+Ningún error: raros, pero reales. Eliminar o recortar los extremos empeora
+(+`r num(out_dif("gastos extremos"), 0)` y +`r num(out_dif("winsorizado"), 0)` €); Huber,
+`r num(out_dif("Huber"), 1)` € (ruido).
+
+\footnotesize
+- **Decisiones**: **se quedan todos**.
+
+:::
+::: {.column width="46%"}
+\footnotesize
+**AED**
+
+```{r aed-noches, fig.width = 3.6, fig.height = 2.05}
+eda_tr |>
+  mutate(Destino = if_else(PAISDEST == "España", "España", "Extranjero")) |>
+  ggplot(aes(NPERNOC, GASTOFI_TOTAL, colour = Destino)) +
+  geom_jitter(alpha = 0.2, width = 0.03, height = 0, size = 0.5) +
+  geom_smooth(method = "lm", se = FALSE) +
+  scale_x_log10() + scale_y_log10(labels = \(x) num(x, 0)) +
+  scale_colour_manual(values = c("España" = "steelblue", "Extranjero" = "darkorange")) +
+  labs(x = "Noches (escala log.)", y = "Gasto (€, escala log.)", colour = NULL) +
+  theme_minimal(base_size = 9) + theme(legend.position = "top")
+```
+
+\scriptsize
+
+- Gasto muy asimétrico: mediana de `r num(g$mediana, 0)` €, media de `r num(g$media, 0)` €.
+- **Las noches**, lo más relacionado (Spearman `r num(eda_rho, 2)`); el gasto crece menos que
+  proporcionalmente (pendiente `r num(eda_pend, 2)`).
+- También influyen: destino (los viajes al extranjero gastan más), tipo de viaje, alojamiento y
+  transporte.
+
+:::
+::::::
+
+## 3 · Ingeniería de variables
+
+```{r variables-tabla}
+desc <- c(MISMA_CCAA = "Destino en la propia comunidad de residencia",
+          LOG_NPERNOC = "Logaritmo del número de noches",
+          TRAMO_NOCHES = "Noches en tramos: 1-3, 4-7, 8-14, 15 o más",
+          EXTRANJERO = "Destino fuera de España",
+          FREC_PROVDEST = "Viajes del conjunto de datos a esa provincia",
+          NA_ACTIVIDADES = "Faltaban las actividades antes de imputar",
+          VIAJA_CON_MENORES = "Viaja algún menor de 15 años",
+          PROP_MENORES = "Proporción de menores entre los que viajan",
+          N_PARTIDAS_GASTO = "Número de partidas con gasto (sí/no)",
+          N_ACTIVIDADES = "Número de actividades realizadas")
+dist_folds <- sum(vr$por_fold < fea$por_fold[[fea$elegida]])
+fea$resumen |>
+  filter(variables %in% fea$vars_finales) |>
+  arrange(diferencia) |>
+  transmute(Variable = variables, `Transformación / qué mide` = desc[variables],
+            `Mejora (€)` = num(-diferencia, 1), Folds = as.character(folds_mejora)) |>
+  add_row(Variable = "DIST_KM", `Transformación / qué mide` = "Distancia residencia-destino (haversine), añadida al final",
+          `Mejora (€)` = num(fea$rmse_final - v_r(vr, "cv"), 1), Folds = as.character(dist_folds)) |>
+  tabla(align = "llrr", size = 8)
+```
+
+\bclave
+**Estrategia**: cada variable nueva se evalúa con un *wrapper* (el *random forest* ajustado, mismos
+*folds*). **Decisiones**: se quedan las 10 (de `r num(fea$rmse_ref, 1)` a
+`r num(fea$rmse_final, 1)` €) y la distancia (`r num(v_r(vr, "cv"), 1)` €); el gasto se deja en
+euros (su logaritmo empeora el RMSE).
+\eclave
+
+## 3 · Base de datos preprocesada (metadatos)
+
+```{r metadatos}
+p05   <- predictores(d05)
+n_fac <- sum(map_lgl(d05[p05], is.factor))
+n_ohe <- ncol(matriz_xgb(preparar_minimo(d05)))
+creadas <- c(fea$vars_finales, "DIST_KM")
+tribble(
+  ~Elemento, ~Detalle,
+  "Filas", paste0(num(n_train, 0), " viajes de train (con gasto) y ", num(n_test, 0), " de test"),
+  "Objetivo", "GASTOFI\\_TOTAL, en euros, sin transformar ni recortar",
+  "Variables originales", as.character(n_vars),
+  "Eliminadas (5)", "MES y ANYO (constantes); DESTESP, GASTO\\_PAQ y PAISNACIO (copias exactas)",
+  "Añadidas (12)", "GRADO\\_SATISF\\_APLICA (indicador) + 10 creadas + DIST\\_KM",
+  "Predictores finales", paste0(length(p05), ": ", n_fac, " categóricas y ", length(p05) - n_fac,
+                                " numéricas (", num(n_ohe, 0), " columnas \\emph{one-hot} en el XGBoost)"),
+  "Valores perdidos", "0: los estructurales, «No aplica»; los reales, imputados con missForest; la satisfacción, $-1$ donde no se pregunta",
+  "Auxiliares", "ID, set (train/test) y grupo\\_dup (grupo de duplicados, para los \\emph{folds})"
+) |>
+  tabla(align = "ll", size = 8.5, escape = FALSE,
+        linesep = "\\arrayrulecolor{gray!45}\\midrule\\arrayrulecolor{black}") |>
+  kableExtra::column_spec(1, width = "2.8cm", bold = TRUE) |>
+  kableExtra::column_spec(2, width = "10.3cm")
+```

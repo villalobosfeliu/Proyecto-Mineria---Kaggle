@@ -1,0 +1,30 @@
+## 1 · Entendimiento del negocio
+
+:::::: {.columns}
+::: {.column width="54%"}
+\small
+
+- **Problema**: predecir el gasto de cada viaje (`GASTOFI_TOTAL`, €) de la Encuesta de Turismo de
+  Residentes del INE (agosto de 2025).
+- **Contexto**: estimar el gasto turístico cuando falta la respuesta y anticiparlo según el tipo
+  de viaje para planificar destinos y servicios.
+- **Objetivo principal**: el menor RMSE en viajes nuevos (test de Kaggle).
+- **Secundarios**: entender qué determina el gasto; validar sin fugas; código reproducible; solo
+  modelos vistos en clase.
+
+:::
+::: {.column width="46%"}
+\small
+
+**KPIs de control** (en validación cruzada; en train, para vigilar el sobreajuste):
+
+- **RMSE** (la métrica de Kaggle)
+- MAE, MAPE y R²
+- Error medio (sesgo)
+
+**KPI de negocio**:
+
+- Error en el 5 % de viajes más caros (deciden el RMSE)
+
+:::
+::::::
