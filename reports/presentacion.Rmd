@@ -21,8 +21,8 @@ source(here::here("reports", "comun.R"))
 knitr::opts_chunk$set(fig.width = 7, fig.height = 3, out.width = "100%", fig.align = "center",
                       dev = if (capabilities("cairo")) "cairo_pdf" else "pdf")
 
-# ---- Datos de la portada y responsables de cada fase: COMPLETAR ---------------------
-# Lo que va entre corchetes sale en rojo en la presentación hasta que se rellene.
+# ---- Datos de la portada y responsables de cada fase (CRISP-DM) --------------------
+# Lo que vaya entre corchetes sale en rojo en la presentación, como hueco por rellenar.
 grupo     <- "G4"
 kaggle_id <- "Grupo 4"
 github    <- "https://github.com/villalobosfeliu/Proyecto-Mineria---Kaggle"
@@ -33,8 +33,8 @@ equipo <- tribble(
   "Ferran Muñoz",     "Doble grado en Estadística y Economía", "ferranmr9229@gmail.com",
   "Mario Sánchez",    "Doble grado en Estadística y Economía", "msanchfu25@alumnes.ub.edu"
 )
-resp <- c(negocio = "[nombres]", datos = "[nombres]", preparacion = "[nombres]",
-          modelado = "[nombres]", evaluacion = "[nombres]", despliegue = "[nombres]")
+resp <- c(negocio = "Todos", datos = "Lluc y Mario", preparacion = "Lluc y Mario",
+          modelado = "Diego y Ferran", evaluacion = "Diego y Ferran", despliegue = "Todos")
 
 # Texto para LaTeX: los huecos por rellenar en rojo; el resto, con _ y & escapados
 tex <- function(x) {
