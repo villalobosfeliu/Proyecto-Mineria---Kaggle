@@ -27,11 +27,11 @@ grupo     <- "G4"
 kaggle_id <- "Grupo 4"
 github    <- "https://github.com/villalobosfeliu/Proyecto-Mineria---Kaggle"
 equipo <- tribble(
-  ~Integrante,        ~Universidad,    ~Grado,    ~Email,
-  "Diego Villalobos", "[Universidad]", "[Grado]", "[email]",
-  "Lluc Gonzalez",    "[Universidad]", "[Grado]", "[email]",
-  "[Integrante 3]",   "[Universidad]", "[Grado]", "[email]",
-  "[Integrante 4]",   "[Universidad]", "[Grado]", "[email]"
+  ~Integrante,        ~Grado,                                  ~Email,
+  "Diego Villalobos", "Doble grado en Estadística y Economía", "dvillafe15@alumnes.ub.edu",
+  "Lluc González",    "Doble grado en Estadística y Economía", "llgonzas10@alumnes.ub.edu",
+  "Ferran Muñoz",     "Doble grado en Estadística y Economía", "ferranmr9229@gmail.com",
+  "Mario Sánchez",    "Doble grado en Estadística y Economía", "msanchfu25@alumnes.ub.edu"
 )
 resp <- c(negocio = "[nombres]", datos = "[nombres]", preparacion = "[nombres]",
           modelado = "[nombres]", evaluacion = "[nombres]", despliegue = "[nombres]")

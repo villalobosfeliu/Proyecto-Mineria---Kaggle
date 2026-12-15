@@ -6,7 +6,7 @@
 \end{center}
 
 ```{r portada-equipo}
-equipo |> mutate(across(everything(), tex)) |> tabla(align = "llll", size = 9, escape = FALSE)
+equipo |> mutate(across(everything(), tex)) |> tabla(align = "lll", size = 9, escape = FALSE)
 ```
 
 \begin{center}
