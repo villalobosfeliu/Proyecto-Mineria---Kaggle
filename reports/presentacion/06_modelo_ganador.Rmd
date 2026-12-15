@@ -342,46 +342,6 @@ gridExtra::grid.arrange(p_imp, p_noches, p_destino, ncol = 3, widths = c(1.15, 0
   la primera semana y nunca baja con más noches; las islas son el destino más caro, sobre todo por la
   distancia (punto rojo: gasto real medio de los que fueron).
 
-## 6 · La predictora «veneno»: la satisfacción con el viaje
-
-:::::: {.columns}
-::: {.column width="50%"}
-
-```{r s06-satisfaccion, fig.width = 4, fig.height = 2.6}
-# src/14_sin_satisfaccion.R: los mejores modelos, con y sin GRADO_SATISF (y su indicador),
-# con los mismos folds y la semilla de siempre
-s14$resumen |>
-  pivot_longer(c(con, sin), names_to = "version", values_to = "rmse") |>
-  mutate(version = if_else(version == "con", "Con la satisfacción", "Sin la satisfacción"),
-         modelo = fct_rev(fct_inorder(modelo))) |>
-  ggplot(aes(rmse, modelo, fill = version)) +
-  geom_col(position = position_dodge(width = 0.75), width = 0.7) +
-  geom_text(aes(label = num(rmse, 1)), position = position_dodge(width = 0.75), hjust = -0.15, size = 2.4) +
-  coord_cartesian(xlim = c(140, 190)) +
-  scale_fill_manual(values = c("steelblue", "grey70")) +
-  labs(x = "RMSE de validación cruzada (€)", y = NULL, fill = NULL) +
-  theme_minimal(base_size = 8.5) +
-  theme(legend.position = "top", legend.key.size = unit(3, "mm"),
-        panel.grid.major.y = element_blank(), panel.grid.minor = element_blank())
-```
-
-:::
-::: {.column width="50%"}
-\small
-
-- **Por qué es «veneno»**: `GRADO_SATISF` se conoce *después* del viaje; es un resultado, como el
-  gasto, no algo que se sepa al planificarlo.
-- **Se usa, con la conformidad del profesor**: el test también la trae.
-- **Ayuda en los dos XGBoost**: quitarla sube el RMSE
-  `r num(s14$resumen$dif[1], 1)` € en el ganador y `r num(s14$resumen$dif[2], 1)` € en el cuadrático;
-  en el random forest no cambia (`r num(s14$resumen$dif[3], 1)` €).
-- **Con `r nrow(s14$semillas)` semillas**, el ganador sin ella empeora
-  `r num(mean(s14$semillas$dif), 1)` € de media (peor en `r sum(s14$semillas$dif > 0)` de
-  `r nrow(s14$semillas)`): la ganancia es pequeña, pero va a favor de usarla.
-
-:::
-::::::
-
 ## 6 · La alternativa: el SuperLearner (mejor puntuación interna)
 
 ```{r otros-modelos}
