@@ -44,6 +44,75 @@ viaje. Se mantiene porque mejora algo y el test la tiene; quitarla cuesta
 `r num(mean(s14$semillas$dif), 1)` € de media.
 \eclave
 
+## 6 · XGBoost ganador: la distancia en km, un cambio clave
+
+```{r s06-distancia-setup, include = FALSE}
+# Copia de los resultados del XGBoost guardada antes de añadir la distancia
+# (08x_resultados_sin_distancia.rds): el modelo ganador de entonces, sin DIST_KM
+s06d_sin <- leer("08x_resultados_sin_distancia.rds")
+s06d_oof <- s06d_sin$oof |> select(ID, real, fold, sin = pred_calibrado) |>
+  inner_join(xg$oof |> select(ID, con = pred_calibrado), by = "ID")
+s06d_cv <- c(sin = rmse(s06d_oof$real, s06d_oof$sin), con = rmse(s06d_oof$real, s06d_oof$con))
+s06d_folds <- s06d_oof |> group_by(fold) |>
+  summarise(mejora = rmse(real, con) < rmse(real, sin)) |> pull(mejora) |> sum()
+s06d_grupo <- s06d_oof |>
+  left_join(tr |> select(ID, PAISDEST, CCAADEST, CCAA_RESIDENCIA), by = "ID") |>
+  mutate(grupo = case_when(
+    PAISDEST != "España" ~ "Extranjero",
+    CCAADEST %in% c("Balears, Illes", "Canarias") & as.character(CCAADEST) != as.character(CCAA_RESIDENCIA) ~ "Islas",
+    as.character(CCAADEST) == as.character(CCAA_RESIDENCIA) ~ "Misma comunidad",
+    TRUE ~ "Otra comunidad")) |>
+  group_by(grupo) |> summarise(dif = rmse(real, con) - rmse(real, sin))
+s06d_g <- function(g) s06d_grupo$dif[s06d_grupo$grupo == g]
+s06d_imp <- bind_rows(s06d_sin$finales$final$importancia |> mutate(modelo = "Sin la distancia"),
+                      xg$finales$final$importancia |> mutate(modelo = "Con la distancia")) |>
+  group_by(modelo) |> mutate(parte = ganancia / sum(ganancia)) |> ungroup()
+```
+
+```{r s06-distancia, fig.width = 7.6, fig.height = 2.75}
+p_s06d_antes <- tibble(
+  medida = factor(c("Validación\ncruzada", "Kaggle\n(pública)"), c("Kaggle\n(pública)", "Validación\ncruzada")),
+  sin = c(s06d_cv[["sin"]], pub[["final"]]), con = c(s06d_cv[["con"]], pub[["final_dist"]])) |>
+  ggplot(aes(y = medida)) +
+  geom_segment(aes(x = sin, xend = con, yend = medida), colour = "grey80",
+               arrow = arrow(length = unit(2, "mm"), type = "closed")) +
+  geom_point(aes(x = sin, colour = "Sin la distancia"), size = 2.8) +
+  geom_point(aes(x = con, colour = "Con la distancia"), size = 2.8) +
+  geom_text(aes(x = sin, label = num(sin, 1)), hjust = -0.35, size = 2.8, colour = "grey45") +
+  geom_text(aes(x = con, label = num(con, 1)), hjust = 1.35, size = 2.8, colour = "steelblue") +
+  geom_text(aes(x = (sin + con) / 2, label = paste(num(con - sin, 1), "€")), vjust = 2.3, size = 2.9,
+            fontface = "bold") +
+  scale_colour_manual(values = c("Sin la distancia" = "grey45", "Con la distancia" = "steelblue"),
+                      breaks = c("Sin la distancia", "Con la distancia")) +
+  scale_x_continuous(limits = c(145, 200)) +
+  scale_y_discrete(expand = expansion(add = 0.7)) +
+  labs(x = "RMSE (€)", y = NULL, colour = NULL, title = "El modelo ganador, antes y después") +
+  theme_minimal(base_size = 9.5) + theme(legend.position = "top", plot.title = element_text(size = 9.5))
+s06d_vars <- c("DIST_KM", "NPERNOC", "GASTO_ALOJA", "LOG_NPERNOC", "CCAADEST")
+p_s06d_imp <- s06d_imp |>
+  filter(variable %in% s06d_vars) |>
+  select(variable, modelo, parte) |>
+  complete(variable = s06d_vars, modelo, fill = list(parte = 0)) |>
+  mutate(variable = factor(variable, rev(s06d_vars)),
+         modelo = factor(modelo, c("Sin la distancia", "Con la distancia"))) |>
+  ggplot(aes(parte, variable, fill = modelo)) +
+  geom_col(position = position_dodge(width = 0.78), width = 0.72) +
+  geom_text(aes(label = pct(parte, 0)), position = position_dodge(width = 0.78), hjust = -0.15, size = 2.6) +
+  scale_fill_manual(values = c("Sin la distancia" = "grey80", "Con la distancia" = "steelblue")) +
+  scale_x_continuous(labels = \(x) pct(x, 0), expand = expansion(mult = c(0, 0.2))) +
+  labs(x = "Parte de la ganancia", y = NULL, fill = NULL, title = "Pasa a ser la variable más importante") +
+  theme_minimal(base_size = 9.5) + theme(legend.position = "top", plot.title = element_text(size = 9.5))
+gridExtra::grid.arrange(p_s06d_antes, p_s06d_imp, ncol = 2, widths = c(1, 1.1))
+```
+
+\bclave
+**La distancia cambió el modelo ganador**: pasa a ser su variable más importante y baja el error
+`r num(s06d_cv[["sin"]] - s06d_cv[["con"]], 1)` € en validación cruzada (en `r s06d_folds` de 5
+*folds*) y `r num(pub[["final"]] - pub[["final_dist"]], 1)` € en Kaggle, del 5.º al 2.º puesto (la
+pública es ruidosa). Ayuda en los viajes por España (islas, `r num(s06d_g("Islas"), 1)` €; otra
+comunidad, `r num(s06d_g("Otra comunidad"), 1)` €); en el extranjero, con un punto por zona, no.
+\eclave
+
 ## 6 · XGBoost ganador: ajuste por etapas
 
 :::::: {.columns}
