@@ -191,11 +191,11 @@ siempre**: lo pidió el profesor).
 
 ## 18 · La alternativa: el SuperLearner (25 s)
 
-> También combinamos modelos con un SuperLearner. Una media solo mejora al mejor modelo si se
-> equivocan en viajes distintos; por eso añadimos GLM, GAM, SVR y kNN. Con validación cruzada anidada,
-> da un 54 % al XGBoost y un 25 % al SVR, y consigue la mejor puntuación interna: 152 euros.
+> También probamos un SuperLearner. Una media solo mejora al mejor modelo si se equivocan en viajes
+> distintos; por eso añadimos GLM, GAM, SVR y kNN. Da un 54 % al XGBoost, un 25 % al SVR y nada al
+> random forest, que se equivoca como el XGBoost, y consigue la mejor puntuación interna: 152 euros.
 
-**Señalar**: la fila del SuperLearner.
+**Señalar**: las columnas «Corr. error» y «Peso», y la fila del SuperLearner.
 
 ## 19 · XGBoost ganador frente al SuperLearner (30 s)
 
@@ -244,6 +244,12 @@ cruzada sube. El modelo está en el punto óptimo. *Diapositivas 14 y 15.*
 3 de 5 folds, y el intervalo bootstrap (de −6,1 a +1,5 €) incluye el cero. La regla para combinaciones
 se fijó antes de verlo: más de 1 € y al menos 4 folds. Además pierde la monotonía y la interpretación.
 Queda como segundo envío final. *Anexo: «SuperLearner: ¿es una mejora de verdad?».*
+
+**¿Por qué el random forest pesa 0 % en el SuperLearner y el GLM un 11 %, si su RMSE es casi igual?**
+Porque el random forest se equivoca en los mismos viajes que el XGBoost (correlación de los errores de
+0,87) y no le aporta nada; el GLM se equivoca más distinto (0,76) y corrige parte de sus errores. Por
+eso, con 161,7 €, el XGBoost cuadrático solo pesa un 10 %: sus errores se parecen mucho (0,92).
+*Diapositiva 18 y anexo: «SuperLearner: precisión frente a diversidad».*
 
 **¿Por qué usáis la satisfacción si no tiene sentido?** Porque el test la tiene y mejora algo la
 predicción, con la conformidad del profesor. Pero el modelo apenas depende de ella: pesa un 0,1 % de la
