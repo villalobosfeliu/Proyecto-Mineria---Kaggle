@@ -296,50 +296,49 @@ gridExtra::grid.arrange(p_imp, p_noches, p_destino, ncol = 3, widths = c(1.15, 0
 
 ## 6 · La alternativa: el SuperLearner (mejor puntuación interna)
 
-\renewcommand{\arraystretch}{1.12}
+\renewcommand{\arraystretch}{1.1}
+\setlength{\tabcolsep}{3pt}
 
 ```{r otros-modelos}
 # Los 7 modelos de la combinación, de más a menos peso. Corr. error: correlación de su error
 # (fuera de fold) con el del XGBoost ganador: cuanto más baja, más distinto se equivoca.
 sl_rm <- function(m) num(sl_d$rmse_cv[sl_d$modelo == m], 1)
-sl_pw <- function(m) pct(sl_w[[m]], 0)
+sl_pw <- function(m) str_replace(pct(sl_w[[m]], 0), "%", "\\\\%")
 sl_cr <- function(m) num(sl_d$cor_error_xgb[sl_d$modelo == m], 2)
 rf_mejor <- aj$rejilla |> slice_min(rmse_cv, n = 1, with_ties = FALSE)
 xc <- XGB_CUADRATICO
 tribble(
-  ~Modelo, ~`Estrategia y predictores`, ~Ajuste, ~`RMSE CV`, ~`Corr. error`, ~Peso,
-  "XGBoost ganador", "Tweedie; monotonía en las noches",
+  ~Modelo, ~`Estrategia y predictores`, ~Ajuste, ~`RMSE CV`, ~corr, ~Peso,
+  "XGBoost ganador", "Tweedie y monotonía en las noches; \\emph{one-hot}",
     paste0(p$max_depth, " niveles; ", num(XGB_TWEEDIE$nrounds, 0), " árboles"),
     sl_rm("xgb"), "—", sl_pw("xgb"),
-  "SVR gaussiano", "Log del gasto; 16 variables",
+  "SVR gaussiano", "Log del gasto; 16 variables (categóricas en 0/1, numéricas estandarizadas)",
     paste0("Coste ", sl_r$svr_coste, " (de 1 a 100)"), sl_rm("svr"), sl_cr("svr"), sl_pw("svr"),
-  "GLM penalizado", "Elastic Net, enlace log; one-hot",
+  "GLM penalizado", "Elastic Net, enlace log (Poisson); \\emph{one-hot}",
     "Lambda por CV; alfa 0,5", sl_rm("glm"), sl_cr("glm"), sl_pw("glm"),
-  "XGBoost cuadrático", "Error cuadrático; one-hot",
+  "XGBoost cuadrático", "Error cuadrático; variables en \\emph{one-hot}",
     paste0(xc$max_depth, " niveles; ", num(xc$nrounds, 0), " árboles"),
     sl_rm("xgb_cuadratico"), sl_cr("xgb_cuadratico"), sl_pw("xgb_cuadratico"),
-  "RF ajustado", "Las variables como factores",
+  "RF ajustado", "Todas las variables, como factores",
     paste0("mtry ", rf_mejor$mtry, "; hoja mínima ", rf_mejor$min_node), sl_rm("rf"), sl_cr("rf"), sl_pw("rf"),
-  "GAM Tweedie", "Curvas de noches, edad, personas y km",
+  "GAM Tweedie", "Curvas suaves de noches, personas, edad y distancia; 9 categóricas",
     "REML", sl_rm("gam"), sl_cr("gam"), sl_pw("gam"),
-  "kNN", "Media de los k viajes más parecidos",
+  "kNN", "Media de los k viajes más parecidos (las 16 variables del SVR)",
     paste0("k = ", sl_r$knn_k, " (de 10 a 40)"), sl_rm("knn"), sl_cr("knn"), sl_pw("knn"),
   "SuperLearner", "Media ponderada de los 7 modelos", "Pesos NNLS; CV anidada",
     num(sl_mx$rmse_cv, 1), "—", "—"
 ) |>
-  tabla(align = "lllrrr", size = 8.5, escala = TRUE) |>
-  kableExtra::column_spec(1, width = "2.7cm") |>
-  kableExtra::column_spec(2, width = "5.3cm") |>
-  kableExtra::column_spec(3, width = "3.2cm") |>
+  rename(`\\makecell[r]{Corr. con el\\\\error del XGB}` = corr) |>
+  tabla(align = "lllrrr", size = 8.5, escala = TRUE, escape = FALSE) |>
+  kableExtra::column_spec(1, width = "2.75cm") |>
+  kableExtra::column_spec(2, width = "6cm") |>
+  kableExtra::column_spec(3, width = "3.35cm") |>
   kableExtra::row_spec(8, bold = TRUE)
 ```
 
 \bclave
 **SuperLearner, la mejor puntuación interna** (`r num(sl_mx$rmse_cv, 1)` €): un modelo solo suma si
-es **bastante preciso y se equivoca en viajes distintos**. El GLM y el random forest tienen el mismo
-RMSE, pero solo pesa el GLM, que se equivoca de forma más distinta al XGBoost; el kNN falla
-demasiado y el GAM aporta lo mismo que el GLM y el SVR. Baja el RMSE `r num(sl_mx$mejora, 1)` €,
-pero solo en `r sl_mx$folds_mejora` de 5 *folds*: es el segundo envío final.
+es **bastante preciso y se equivoca en viajes distintos**.
 \eclave
 
 ## 6 · XGBoost ganador frente al SuperLearner
