@@ -374,7 +374,7 @@ salió la distancia en km.
 
 ## Anexo · SuperLearner: precisión frente a diversidad
 
-```{r anexo-sl-diversidad, fig.width = 6.6, fig.height = 2.55}
+```{r anexo-sl-diversidad, fig.width = 6.6, fig.height = 2.25}
 sl_d |>
   filter(modelo != "xgb") |>
   mutate(en_mezcla = if_else(peso > 0.01, "Recibe peso", "Peso 0"),
@@ -395,8 +395,10 @@ sl_d |>
 ```
 
 \small
-Ninguno de los modelos nuevos se acerca al XGBoost por separado, pero se equivocan en viajes más
-distintos (a la izquierda): por eso reciben peso en la combinación el SVR y el GLM.
+Pesan los modelos precisos (abajo) que además se equivocan de forma distinta al XGBoost (a la
+izquierda): el SVR y el GLM, y algo el XGBoost cuadrático, muy preciso. El kNN y el GAM se equivocan
+distinto, pero fallan más (y el GAM se parece al GLM y al SVR); el random forest, tan preciso como el
+GLM, se equivoca como el XGBoost.
 
 ## Anexo · SuperLearner: ¿es una mejora de verdad?
 

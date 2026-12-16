@@ -296,7 +296,7 @@ gridExtra::grid.arrange(p_imp, p_noches, p_destino, ncol = 3, widths = c(1.15, 0
 
 ## 6 · La alternativa: el SuperLearner (mejor puntuación interna)
 
-\renewcommand{\arraystretch}{1.3}
+\renewcommand{\arraystretch}{1.12}
 
 ```{r otros-modelos}
 # Los 7 modelos de la combinación, de más a menos peso. Corr. error: correlación de su error
@@ -335,10 +335,11 @@ tribble(
 ```
 
 \bclave
-**SuperLearner, la mejor puntuación interna** (`r num(sl_mx$rmse_cv, 1)` €): una media solo
-mejora al mejor modelo si **se equivocan en viajes distintos**; por eso pesan el SVR y el GLM, y no
-el random forest, cuyo error se parece más al del XGBoost (Corr. error). Baja el RMSE
-`r num(sl_mx$mejora, 1)` €, pero solo en `r sl_mx$folds_mejora` de 5 *folds*: es el segundo envío final.
+**SuperLearner, la mejor puntuación interna** (`r num(sl_mx$rmse_cv, 1)` €): un modelo solo suma si
+es **bastante preciso y se equivoca en viajes distintos**. El GLM y el random forest tienen el mismo
+RMSE, pero solo pesa el GLM, que se equivoca de forma más distinta al XGBoost; el kNN falla
+demasiado y el GAM aporta lo mismo que el GLM y el SVR. Baja el RMSE `r num(sl_mx$mejora, 1)` €,
+pero solo en `r sl_mx$folds_mejora` de 5 *folds*: es el segundo envío final.
 \eclave
 
 ## 6 · XGBoost ganador frente al SuperLearner

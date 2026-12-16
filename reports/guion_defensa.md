@@ -191,11 +191,12 @@ siempre**: lo pidió el profesor).
 
 ## 18 · La alternativa: el SuperLearner (25 s)
 
-> También probamos un SuperLearner. Una media solo mejora al mejor modelo si se equivocan en viajes
-> distintos; por eso añadimos GLM, GAM, SVR y kNN. Da un 54 % al XGBoost, un 25 % al SVR y nada al
-> random forest, que se equivoca como el XGBoost, y consigue la mejor puntuación interna: 152 euros.
+> También probamos un SuperLearner, que combina siete modelos. Un modelo solo suma si es bastante
+> preciso y se equivoca en viajes distintos: por eso pesan el SVR y el GLM, y no el random forest, que
+> tiene el mismo RMSE que el GLM pero falla como el XGBoost. Consigue la mejor puntuación interna: 152
+> euros.
 
-**Señalar**: las columnas «Corr. error» y «Peso», y la fila del SuperLearner.
+**Señalar**: las filas del GLM y del random forest (mismo RMSE, distinto peso) y la del SuperLearner.
 
 ## 19 · XGBoost ganador frente al SuperLearner (30 s)
 
@@ -245,11 +246,15 @@ cruzada sube. El modelo está en el punto óptimo. *Diapositivas 14 y 15.*
 se fijó antes de verlo: más de 1 € y al menos 4 folds. Además pierde la monotonía y la interpretación.
 Queda como segundo envío final. *Anexo: «SuperLearner: ¿es una mejora de verdad?».*
 
-**¿Por qué el random forest pesa 0 % en el SuperLearner y el GLM un 11 %, si su RMSE es casi igual?**
-Porque el random forest se equivoca en los mismos viajes que el XGBoost (correlación de los errores de
-0,87) y no le aporta nada; el GLM se equivoca más distinto (0,76) y corrige parte de sus errores. Por
-eso, con 161,7 €, el XGBoost cuadrático solo pesa un 10 %: sus errores se parecen mucho (0,92).
-*Diapositiva 18 y anexo: «SuperLearner: precisión frente a diversidad».*
+**¿Cómo se reparten los pesos del SuperLearner? ¿Por qué no pesan los que se equivocan más distinto?**
+Un modelo solo suma si es bastante preciso y se equivoca en viajes distintos. En una media con el
+XGBoost, la regla es que la correlación de sus errores sea menor que el RMSE del XGBoost dividido por
+el suyo. El GLM y el random forest tienen el mismo RMSE (umbral 0,86): el GLM queda por debajo (0,76)
+y pesa un 11 %; el random forest, justo por encima (0,87), y pesa 0. El kNN es el más distinto
+(0,65), pero falla tanto que su umbral baja a 0,64. El GAM se parece poco al XGBoost, pero mucho al GLM
+y al SVR (0,82): sin ellos pesaría un 10 %. Y el SVR, algo peor que el XGBoost cuadrático pero más
+distinto (0,80 frente a 0,92), pesa más (25 % frente a 10 %). *Diapositiva 18 y anexo: «SuperLearner:
+precisión frente a diversidad».*
 
 **¿Por qué usáis la satisfacción si no tiene sentido?** Porque el test la tiene y mejora algo la
 predicción, con la conformidad del profesor. Pero el modelo apenas depende de ella: pesa un 0,1 % de la
