@@ -300,7 +300,7 @@ gridExtra::grid.arrange(p_imp, p_noches, p_destino, ncol = 3, widths = c(1.15, 0
 \setlength{\tabcolsep}{3pt}
 
 ```{r otros-modelos}
-# Los 7 modelos de la combinación, de más a menos peso. Corr. error: correlación de su error
+# Los 6 modelos de la combinación, de más a menos peso. Corr. error: correlación de su error
 # (fuera de fold) con el del XGBoost ganador: cuanto más baja, más distinto se equivoca.
 sl_rm <- function(m) num(sl_d$rmse_cv[sl_d$modelo == m], 1)
 sl_pw <- function(m) str_replace(pct(sl_w[[m]], 0), "%", "\\\\%")
@@ -321,11 +321,9 @@ tribble(
     sl_rm("xgb_cuadratico"), sl_cr("xgb_cuadratico"), sl_pw("xgb_cuadratico"),
   "RF ajustado", "Todas las variables, como factores",
     paste0("mtry ", rf_mejor$mtry, "; hoja mínima ", rf_mejor$min_node), sl_rm("rf"), sl_cr("rf"), sl_pw("rf"),
-  "GAM Tweedie", "Curvas suaves de noches, personas, edad y distancia; 9 categóricas",
-    "REML", sl_rm("gam"), sl_cr("gam"), sl_pw("gam"),
   "kNN", "Media de los k viajes más parecidos (las 16 variables del SVR)",
     paste0("k = ", sl_r$knn_k, " (de 10 a 40)"), sl_rm("knn"), sl_cr("knn"), sl_pw("knn"),
-  "SuperLearner", "Media ponderada de los 7 modelos", "Pesos NNLS; CV anidada",
+  "SuperLearner", "Media ponderada de los 6 modelos", "Pesos NNLS; CV anidada",
     num(sl_mx$rmse_cv, 1), "—", "—"
 ) |>
   rename(`\\makecell[r]{Corr. con el\\\\error del XGB}` = corr) |>
@@ -333,7 +331,7 @@ tribble(
   kableExtra::column_spec(1, width = "2.75cm") |>
   kableExtra::column_spec(2, width = "6cm") |>
   kableExtra::column_spec(3, width = "3.35cm") |>
-  kableExtra::row_spec(8, bold = TRUE)
+  kableExtra::row_spec(7, bold = TRUE)
 ```
 
 \bclave

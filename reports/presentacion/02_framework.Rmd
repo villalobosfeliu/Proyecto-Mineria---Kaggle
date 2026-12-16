@@ -8,7 +8,7 @@
 \node[fase] (n1) {\textbf{1. Comprensión del negocio}\\Objetivo, métrica (RMSE), reglas de Kaggle y KPIs\\{\color{azul}\textbf{Resp.:} `r tex(resp[["negocio"]])`}};
 \node[fase, right=of n1] (n2) {\textbf{2. Comprensión de los datos}\\Análisis exploratorio, calidad, duplicados y reglas de negocio\\{\color{azul}\textbf{Resp.:} `r tex(resp[["datos"]])`}};
 \node[fase, right=of n2] (n3) {\textbf{3. Preparación de los datos}\\Limpieza, atípicos, valores perdidos (missForest), variables nuevas y distancia\\{\color{azul}\textbf{Resp.:} `r tex(resp[["preparacion"]])`}};
-\node[fase, below=9mm of n3] (n4) {\textbf{4. Modelado}\\Random forest, XGBoost y SuperLearner (con GLM, GAM, SVR y kNN)\\{\color{azul}\textbf{Resp.:} `r tex(resp[["modelado"]])`}};
+\node[fase, below=9mm of n3] (n4) {\textbf{4. Modelado}\\Random forest, XGBoost y SuperLearner (con GLM, SVR y kNN)\\{\color{azul}\textbf{Resp.:} `r tex(resp[["modelado"]])`}};
 \node[fase, left=of n4] (n5) {\textbf{5. Evaluación}\\Validación cruzada por grupos, KPIs, sobreajuste y revisión del preprocesado\\{\color{azul}\textbf{Resp.:} `r tex(resp[["evaluacion"]])`}};
 \node[fase, left=of n5] (n6) {\textbf{6. Despliegue}\\Envíos a Kaggle, informe, presentación y GitHub\\{\color{azul}\textbf{Resp.:} `r tex(resp[["despliegue"]])`}};
 \draw[flecha] (n1) -- (n2); \draw[flecha] (n2) -- (n3); \draw[flecha] (n3) -- (n4);

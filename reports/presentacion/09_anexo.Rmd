@@ -396,9 +396,8 @@ sl_d |>
 
 \small
 Pesan los modelos precisos (abajo) que además se equivocan de forma distinta al XGBoost (a la
-izquierda): el SVR y el GLM, y algo el XGBoost cuadrático, muy preciso. El kNN y el GAM se equivocan
-distinto, pero fallan más (y el GAM se parece al GLM y al SVR); el random forest, tan preciso como el
-GLM, se equivoca como el XGBoost.
+izquierda): el SVR y el GLM, y algo el XGBoost cuadrático, muy preciso. El kNN se equivoca distinto,
+pero falla demasiado; el random forest, tan preciso como el GLM, se equivoca como el XGBoost.
 
 ## Anexo · SuperLearner: ¿es una mejora de verdad?
 
