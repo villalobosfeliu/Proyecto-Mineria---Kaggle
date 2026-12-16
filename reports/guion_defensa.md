@@ -15,7 +15,7 @@ header-includes:
 
 # Cómo usar este guion
 
-- **Tiempo total previsto: 9 min 15 s** para las 21 diapositivas, con 45 s de margen sobre los 10
+- **Tiempo total previsto: 9 min 20 s** para las 21 diapositivas, con 40 s de margen sobre los 10
   minutos. Si os pasáis, el profesor corta la presentación y penaliza.
 - El texto de cada diapositiva es una propuesta para decirla con vuestras palabras, no para leerla.
   Casi todas tienen un **recuadro azul**: es lo importante. Si vais justos de tiempo, decid solo eso.
@@ -23,7 +23,7 @@ header-includes:
   redondead los números que no sean clave (155 en lugar de 154,9), salvo el RMSE del modelo ganador.
 - Si presentáis varios, lo natural es que cada uno cuente su parte del CRISP-DM: las diapositivas 4–8
   (datos y preparación), Lluc y Mario; las 9–19 (modelos), Diego y Ferran. Cortes naturales, con el
-  tiempo acumulado: tras la 3 (1:10), la 8 (3:25), la 14 (6:20) y la 19 (8:35). Cada cambio de persona
+  tiempo acumulado: tras la 3 (1:10), la 8 (3:30), la 14 (6:25) y la 19 (8:40). Cada cambio de persona
   cuesta unos segundos: mejor no más de tres o cuatro.
 - Ensayad con cronómetro al menos dos veces, y una con alguien que no conozca el proyecto.
 
@@ -32,12 +32,12 @@ header-includes:
 | Bloque | Diapositivas | Tiempo | Acumulado |
 |---|---|---:|---:|
 | Portada, negocio y metodología | 1–3 | 1:10 | 1:10 |
-| Preprocesado | 4–7 | 1:45 | 2:55 |
-| Preparación para el modelado | 8 | 0:30 | 3:25 |
-| Todos los modelos | 9–10 | 1:00 | 4:25 |
-| XGBoost ganador | 11–17 | 3:15 | 7:40 |
-| SuperLearner | 18–19 | 0:55 | 8:35 |
-| Conclusiones, referencias e IA | 20–21 | 0:40 | 9:15 |
+| Preprocesado | 4–7 | 1:50 | 3:00 |
+| Preparación para el modelado | 8 | 0:30 | 3:30 |
+| Todos los modelos | 9–10 | 1:00 | 4:30 |
+| XGBoost ganador | 11–17 | 3:15 | 7:45 |
+| SuperLearner | 18–19 | 0:55 | 8:40 |
+| Conclusiones, referencias e IA | 20–21 | 0:40 | 9:20 |
 
 # Guion, diapositiva a diapositiva
 
@@ -85,13 +85,13 @@ header-includes:
 
 **Señalar**: la columna «Causa» de la tabla y el gráfico de noches.
 
-## 6 · Ingeniería de variables (30 s)
+## 6 · Ingeniería de variables (35 s)
 
-> Creamos variables con la lógica del gasto: logaritmo y tramos de las noches, indicadores como si el
-> destino está en la propia comunidad, recuentos y la frecuencia de la provincia. Cada una se evaluó
-> con un wrapper: se añade al random forest ajustado y se mide con validación cruzada. Juntas bajan el
-> error más de seis euros. La más útil, MISMA_CCAA, es una distancia muy tosca, así que añadimos la
-> distancia real en kilómetros.
+> Creamos variables con la lógica del gasto: logaritmo y tramos de las noches, indicadores, recuentos
+> y la frecuencia de la provincia. Cada una se evaluó con un wrapper, el random forest ajustado, con
+> validación cruzada, y juntas bajan el error más de seis euros. La más útil, si el destino está en la
+> propia comunidad, es una distancia muy tosca, así que añadimos la real: los kilómetros en línea recta
+> entre la ciudad principal de la comunidad de residencia y la capital de la provincia de destino.
 
 **Señalar**: MISMA_CCAA arriba y DIST_KM abajo.
 
@@ -265,9 +265,14 @@ ganancia y quitarla cuesta 0,6 € de media con cuatro semillas. En un uso real 
 los 24 scripts, con un enlace a cada uno; las funciones comunes y el modelo final están en
 `00_funciones.R`. *Anexo: «El código en GitHub».*
 
-**¿Cómo se calcula la distancia?** Con la fórmula del haversine, entre el principal centro de población
-de la comunidad de residencia y la capital de la provincia de destino; en el extranjero, un punto por
-zona. Por eso no ayuda en los viajes al extranjero. *Diapositiva 12.*
+**¿Cómo se calcula la distancia?** Es la distancia en línea recta sobre la Tierra (fórmula del
+haversine) entre el principal centro de población de la comunidad de residencia (la encuesta no da la
+provincia) y la capital de la provincia de destino; en el extranjero, un punto representativo de cada
+zona. Las coordenadas son información pública, y la regla 7 de la competición permite datos externos
+para enriquecer los predictores. En el extranjero no ayuda porque el modelo ya conoce la zona. ¿Y por
+qué en línea recta? Se calcula igual para todos los destinos, islas y extranjero incluidos, solo con
+coordenadas públicas; para el gasto importa la escala del viaje, no el kilómetro exacto. *Diapositivas
+6 y 12; código: `distancia_km()` en `00_funciones.R` y `05c_distancia.R`.*
 
 **¿Qué significa el asterisco de las notas de Kaggle?** Son notas de versiones anteriores, enviadas
 antes de añadir la distancia: no corresponden al RMSE de validación cruzada de esa fila (aquellas
