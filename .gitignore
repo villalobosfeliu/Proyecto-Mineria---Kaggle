@@ -28,6 +28,9 @@ reports/*.pdf
 reports/secciones/*.pdf
 reports/*.tex
 !reports/presentacion_estilo.tex
+
+# Material de preparación de la defensa (guion): no se sube al repositorio
+reports/guion_defensa.md
 *.log
 
 # Sistema
