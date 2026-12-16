@@ -31,7 +31,7 @@ equipo <- tribble(
   ~Integrante,        ~Email,
   "Diego Villalobos", "dvillafe15@alumnes.ub.edu",
   "Lluc González",    "llgonzas10@alumnes.ub.edu",
-  "Ferran Muñoz",     "ferranmr9229@gmail.com",
+  "Ferran Muñoz",     "fmunozro7@alumnes.ub.edu",
   "Mario Sánchez",    "msanchfu25@alumnes.ub.edu"
 )
 resp <- c(negocio = "Todos", datos = "Lluc y Mario", preparacion = "Lluc y Mario",
