@@ -379,13 +379,6 @@ es **bastante preciso y se equivoca en viajes distintos**.
 ## 6 · XGBoost ganador frente al SuperLearner
 
 ```{r frente-setup, include = FALSE}
-sl_gr <- split(seq_along(sl_y), grupos$grupo_dup[match(sl_o$ID, grupos$ID)])
-set.seed(SEMILLA)
-sl_bt <- replicate(2000, {
-  i <- unlist(sl_gr[sample.int(length(sl_gr), replace = TRUE)], use.names = FALSE)
-  rmse(sl_y[i], sl_pred[i]) - rmse(sl_y[i], sl_Z[i, "xgb"])
-})
-sl_ic <- quantile(sl_bt, c(0.025, 0.975))
 pct_tex <- function(x, d = 0) str_replace(pct(x, d), "%", "\\\\%")
 # Nota privada de Kaggle: «[pendiente]» en rojo mientras priv (presentacion.Rmd) sea NA
 f_priv <- function(m) {
@@ -404,9 +397,6 @@ tribble(
     paste0("\\textbf{", num(sl_mx$rmse_cv, 1), " €} (", num(sl_mx$mejora, 1), " € menos)"),
   "\\emph{Folds} en que gana", paste(5 - sl_mx$folds_mejora, "de 5"),
     paste(sl_mx$folds_mejora, "de 5 (la regla pide 4)"),
-  "\\emph{Bootstrap}", "—",
-    paste0("Gana en el ", pct_tex(mean(sl_bt < 0)), " de 2.000 muestras; IC 95 \\%: de ", num(sl_ic[1], 1),
-           " a ", if (sl_ic[2] > 0) "+" else "", num(sl_ic[2], 1), " € (incluye el 0)"),
   "Kaggle (pública)", paste0("\\textbf{", num(pub[["final_dist"]], 2), " €} (mejor nota)"),
     paste(num(pub[["sl_dist"]], 2), "€"),
   "Kaggle (privada)", f_priv("final_dist"), f_priv("sl_dist"),

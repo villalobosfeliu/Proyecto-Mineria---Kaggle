@@ -405,13 +405,7 @@ pero falla demasiado; el random forest, tan preciso como el GLM, se equivoca com
 
 ## Anexo · SuperLearner: ¿es una mejora de verdad?
 
-```{r anexo-sl, fig.width = 8.4, fig.height = 2.9}
-sl_gr <- split(seq_along(sl_y), grupos$grupo_dup[match(sl_o$ID, grupos$ID)])
-set.seed(SEMILLA)
-sl_bt <- replicate(2000, {
-  i <- unlist(sl_gr[sample.int(length(sl_gr), replace = TRUE)], use.names = FALSE)
-  rmse(sl_y[i], sl_pred[i]) - rmse(sl_y[i], sl_Z[i, "xgb"])
-})
+```{r anexo-sl, fig.width = 6, fig.height = 2.7, out.width = "80%"}
 sl_p1 <- tibble(fold = factor(1:5), XGBoost = sl_pfx, SuperLearner = sl_pf) |>
   ggplot(aes(y = fold)) +
   geom_segment(aes(x = XGBoost, xend = SuperLearner, yend = fold), colour = "grey70",
@@ -421,13 +415,7 @@ sl_p1 <- tibble(fold = factor(1:5), XGBoost = sl_pfx, SuperLearner = sl_pf) |>
   scale_colour_manual(values = c("XGBoost ganador" = "grey50", "SuperLearner" = "steelblue")) +
   labs(x = "RMSE (€)", y = "Fold", colour = NULL, title = "Fold a fold") +
   theme_minimal(base_size = 9) + theme(legend.position = "top", panel.grid.minor = element_blank())
-sl_p2 <- ggplot(tibble(dif = sl_bt), aes(dif)) +
-  geom_histogram(bins = 40, fill = "steelblue", colour = "white") +
-  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey30") +
-  labs(x = "RMSE SuperLearner − RMSE XGBoost (€)", y = "Muestras",
-       title = paste0("Bootstrap: gana en el ", pct(mean(sl_bt < 0), 0), " de las muestras")) +
-  theme_minimal(base_size = 9) + theme(panel.grid.minor = element_blank())
-gridExtra::grid.arrange(sl_p1, sl_p2, ncol = 2)
+sl_p1
 ```
 
 \small
