@@ -1,19 +1,16 @@
 ## Conclusiones
 
 \small
-**Modelo ganador: XGBoost Tweedie monótono y corregido**, con un RMSE de `r num(v_r(vx, "cv"), 1)` €
-en validación cruzada. **En Kaggle, 1.º de 5** en la clasificación privada (`r num(priv[["sl_dist"]], 2)`,
-con el SuperLearner, el segundo envío).
+**Modelo final: XGBoost Tweedie monótono y corregido**, con un RMSE de `r num(v_r(vx, "cv"), 1)` € en
+validación cruzada.
 
-\separar{6pt}
+\separar{9pt}
 
 - **Lo que más mejoró el modelo fue entender el gasto**, no complicar el algoritmo: la distancia,
   la pérdida Tweedie (el gasto se forma multiplicando) y la monotonía en las noches.
 - **El límite está en los viajes caros**: el 5 % más caro concentra el
   `r pct(caro_x$parte_error, 0)` del error y no lo explica ninguna variable de la encuesta.
-- **La validación cruzada por grupos acertó donde la pública fallaba**: en la privada, el SuperLearner
-  supera al XGBoost (`r num(priv[["sl_dist"]], 1)` frente a `r num(priv[["final_dist"]], 1)`), como en la
-  validación cruzada y al revés que en la pública, con solo 755 viajes.
-- **No todo lo razonable mejora** (regularización, tarifas medias, plantilla robusta) **ni tiene
-  sentido** (la satisfacción); y la mejora del SuperLearner, que no cumplía nuestra regla (3 de 5
-  *folds*), la guardamos como segundo envío: es la que nos da el primer puesto.
+- **Elegimos el XGBoost antes que el SuperLearner** por la regla de mejora (el SuperLearner solo mejoraba
+  en `r sl_mx$folds_mejora` de 5 *folds*; la regla pedía 4) y por simplicidad (un solo modelo, monótono e
+  interpretable). **Pero el SuperLearner, nuestro segundo envío, quedó primero de 5** en la clasificación
+  privada de Kaggle (`r num(priv[["sl_dist"]], 2)`, frente a `r num(priv[["final_dist"]], 2)` del XGBoost).
