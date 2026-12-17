@@ -29,7 +29,8 @@ scripts <- tribble(
   "12_variables_xgb.R",         "Variables para el XGBoost",
   "13_distancia.R",             "Efecto de la distancia",
   "14_sin_satisfaccion.R",      "Modelo sin la satisfacción",
-  "15_curva_modelo_final.R",    "Curva del modelo ganador"
+  "15_curva_modelo_final.R",    "Curva del modelo ganador",
+  "16_importancia_permutacion.R", "Importancia por permutación"
 ) |>
   mutate(Script = map_chr(f, \(x) git_src(paste0("src/", x), x)), .before = 1) |>
   select(-f)
@@ -37,7 +38,10 @@ scripts <- tribble(
 
 ```{r anexo-codigo-tabla}
 # Las dos mitades, una al lado de la otra en una sola tabla (así tienen la misma letra)
-bind_cols(scripts[1:12, ], scripts[13:24, ], .name_repair = "minimal") |>
+mitad <- ceiling(nrow(scripts) / 2)
+segunda <- scripts[(mitad + 1):nrow(scripts), ]
+segunda[nrow(segunda) + seq_len(mitad - nrow(segunda)), ] <- ""  # misma altura que la primera mitad
+bind_cols(scripts[1:mitad, ], segunda, .name_repair = "minimal") |>
   tabla(align = "llll", size = 8, escala = TRUE, escape = FALSE)
 ```
 

@@ -265,34 +265,71 @@ cuadrático** y se predice `r num(caro_x$error_medio, 0)` € por debajo de medi
 
 ## 6 · XGBoost ganador: qué ha aprendido
 
-```{r ganador-pdp, fig.width = 9, fig.height = 2.9}
+```{r ganador-pdp, fig.width = 7.4, fig.height = 3.7}
+# Arriba, las dos importancias: por ganancia (lo que ayudó cada variable al entrenar,
+# en train) y por permutación (cuánto sube el RMSE de validación cruzada al desordenarla,
+# src/16_importancia_permutacion.R). Abajo, la dependencia parcial (08e). Mismos colores
+# en las dos importancias: naranja, variable creada; azul, original; gris, grupo de
+# variables desordenadas a la vez.
+colores_imp <- c("Creada en el proyecto" = "darkorange", "Original" = "steelblue",
+                 "Grupo de variables" = "grey45")
+tema_imp <- theme_minimal(base_size = 8) +
+  theme(legend.position = "top", legend.key.size = unit(2.5, "mm"), panel.grid.major.y = element_blank(),
+        panel.grid.minor = element_blank(), plot.title = element_text(size = 8.5))
+p_gan <- vx$importancia |>
+  slice_head(n = 8) |>
+  mutate(tipo = if_else(nueva, "Creada en el proyecto", "Original"), variable = fct_reorder(variable, parte)) |>
+  ggplot(aes(parte, variable, fill = tipo)) +
+  geom_col(width = 0.7) +
+  geom_text(aes(label = pct(parte, 0)), hjust = -0.15, size = 2.3) +
+  scale_fill_manual(values = colores_imp, breaks = c("Creada en el proyecto", "Original")) +
+  scale_x_continuous(labels = \(x) pct(x, 0), expand = expansion(mult = c(0, 0.2))) +
+  labs(x = "Parte de la ganancia", y = NULL, fill = NULL, title = "Importancia por ganancia (al entrenar)") +
+  tema_imp
+perm_corto <- c("Noches (las 3 variables juntas)" = "Noches (3 variables)",
+                "Destino y distancia (juntas)" = "Destino y distancia")
+perm_d <- bind_rows(filter(perm$importancia, grupo),
+                    filter(perm$importancia, !grupo) |> slice_max(aumento, n = 6)) |>
+  left_join(select(vx$importancia, variable, nueva), by = "variable") |>
+  mutate(tipo = case_when(grupo ~ "Grupo de variables", nueva ~ "Creada en el proyecto", TRUE ~ "Original"),
+         variable = fct_reorder(coalesce(unname(perm_corto[variable]), variable), aumento))
+p_perm <- ggplot(perm_d, aes(aumento, variable, fill = tipo)) +
+  geom_col(width = 0.7) +
+  geom_text(aes(label = paste0("+", num(aumento, 0), " €")), hjust = -0.1, size = 2.3) +
+  scale_fill_manual(values = colores_imp, breaks = "Grupo de variables") +
+  scale_x_continuous(labels = \(x) num(x, 0), expand = expansion(mult = c(0, 0.25))) +
+  labs(x = "Aumento del RMSE al desordenarla (€)", y = NULL, fill = NULL,
+       title = "Importancia por permutación (en viajes nuevos)") +
+  tema_imp
 pd_n <- pd$noches$parcial |> filter(grupo == "Todos los viajes")
-p_imp <- v_importancia(vx, "ganancia") + theme_minimal(base_size = 8) +
-  theme(legend.position = "top") + labs(title = "Importancia (ganancia)")
 p_noches <- ggplot(pd_n, aes(valor, pred)) +
-  geom_line(colour = "steelblue", linewidth = 1.2) +
+  geom_line(colour = "steelblue", linewidth = 1.1) +
   scale_y_continuous(labels = \(x) num(x, 0)) +
   labs(x = "Noches", y = "Gasto previsto medio (€)", title = "Dependencia parcial: noches") +
-  theme_minimal(base_size = 8)
-p_destino <- pd$region |>
-  mutate(valor = fct_reorder(valor, pred)) |>
-  ggplot(aes(pred, valor)) +
+  theme_minimal(base_size = 8) + theme(plot.title = element_text(size = 8.5))
+ccaa_corto <- c("Asturias, Principado de" = "Asturias", "Navarra, Comunidad Foral de" = "Navarra",
+                "Murcia, Región de" = "Murcia", "Madrid, Comunidad de" = "Madrid", "Balears, Illes" = "Baleares",
+                "Rioja, La" = "La Rioja", "Comunitat Valenciana" = "C. Valenciana")
+# Destino: calculado por separado en España (cada comunidad, viajes por España) y en el
+# extranjero (cada zona, viajes al extranjero), como en 08e, con la distancia recalculada;
+# se dibujan en el mismo eje para comparar los importes
+dest_d <- bind_rows(
+  pd$region |> transmute(ambito = "España", valor = coalesce(unname(ccaa_corto[valor]), valor), pred),
+  pd$zona |> transmute(ambito = "Extranjero", valor, pred)
+) |>
+  mutate(ambito = factor(ambito, c("España", "Extranjero")), valor = fct_reorder(valor, pred))
+p_destino <- ggplot(dest_d, aes(pred, valor)) +
   geom_col(fill = "steelblue", width = 0.7) +
-  geom_point(aes(x = gasto_medio_real), colour = "firebrick", size = 1.2) +
-  scale_x_continuous(labels = \(x) num(x, 0), expand = expansion(mult = c(0, 0.05))) +
-  labs(x = "Gasto previsto medio (€)", y = NULL, title = "Dependencia parcial: destino") +
-  theme_minimal(base_size = 7)
-gridExtra::grid.arrange(p_imp, p_noches, p_destino, ncol = 3, widths = c(1.15, 0.9, 1.1))
+  facet_grid(ambito ~ ., scales = "free_y", space = "free_y") +
+  scale_x_continuous(labels = \(x) num(x, 0), breaks = seq(0, 1500, 500), expand = expansion(mult = c(0, 0.03))) +
+  labs(x = "Gasto previsto medio (€), con la distancia recalculada", y = NULL,
+       title = "Dependencia parcial: destino") +
+  theme_minimal(base_size = 8) +
+  theme(axis.text.y = element_text(size = 5.5), axis.title.x = element_text(size = 6.5),
+        plot.title = element_text(size = 8.5), strip.text.y = element_text(size = 7, angle = 0),
+        panel.grid.major.y = element_blank(), panel.grid.minor = element_blank())
+gridExtra::grid.arrange(p_gan, p_perm, p_noches, p_destino, ncol = 2, heights = c(0.94, 1.06))
 ```
-
-\footnotesize
-\separar{6pt}
-
-- **Importancia**: la escala del viaje (distancia, noches y alojamiento);
-  `r sum(head(vx$importancia$nueva, 10))` de las 10 primeras variables son creadas (en naranja).
-- **Dependencia parcial** (los mismos viajes, cambiando solo una variable): el gasto sube deprisa
-  la primera semana y nunca baja con más noches; las islas son el destino más caro, sobre todo por la
-  distancia (punto rojo: gasto real medio de los que fueron).
 
 ## 6 · La alternativa: el SuperLearner (mejor puntuación interna)
 

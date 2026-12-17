@@ -77,14 +77,15 @@ sl_mx    <- sl_r$mezclas |> filter(mezcla == "Todos los modelos")
 pr11     <- leer("11_resultados.rds")$tabla
 pr13     <- leer("13_resultados.rds")$tabla
 s14      <- leer("14_resultados.rds")
+perm     <- leer("16_resultados.rds")   # importancia por permutación del XGBoost final
 grupos   <- tr |> select(ID, grupo_dup)
 
 # Notas públicas de Kaggle (submissions/registro.md)
 pub <- c(baseline = 243.98, rf = 199.67, tweedie = 202.52, ec_sin_ajustar = 197.41, ec = 200.86,
          final = 190.81, superlearner = 191.83, final_dist = 177.31, sl_dist = 184.02)
-# Notas privadas de los dos envíos finales: Kaggle las publica al cerrar la competición.
-# Mientras sean NA, la presentación muestra «[pendiente]» en rojo.
-priv <- c(final_dist = NA, sl_dist = NA)
+# Notas privadas de los dos envíos finales, publicadas al cerrar la competición (17/12).
+# Kaggle cuenta la mejor de las dos: la del SuperLearner, 1.º de 5 en la clasificación privada.
+priv <- c(final_dist = 137.61142, sl_dist = 129.59263)
 
 # SuperLearner: predicciones fuera de fold de la combinación (pesos de los otros 4 folds)
 sl_mod <- c(xgb = "XGBoost ganador", xgb_cuadratico = "XGBoost error cuadrático", rf = "Random forest ajustado",
