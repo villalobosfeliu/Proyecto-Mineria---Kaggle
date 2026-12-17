@@ -16,7 +16,7 @@
 - van der Laan, M. J. *et al.* (2007). Super Learner. *Stat. Appl. Genet. Mol. Biol.*, 6(1).
 - Little, R. J. A. (1988). A test of missing completely at random. *JASA*, 83, 1198–1202.
 - R: `tidyverse`, `ranger`, `xgboost`, `missForest`, `mice`, `VIM`, `naniar`, `validate`, `solitude`,
-  `EnvStats`, `glmnet`, `mgcv`, `e1071`.
+  `EnvStats`, `glmnet`, `e1071`.
 
 :::
 ::: {.column width="38%"}

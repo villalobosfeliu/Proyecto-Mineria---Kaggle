@@ -19,7 +19,7 @@ uno pueda cambiar sus diapositivas sin tocar las de los demás ni romper el esti
 
 `presentacion.Rmd` solo contiene la cabecera, la carga de resultados (el bloque `setup`)
 y la lista de ficheros. `presentacion_estilo.tex` es el estilo común (colores, letra,
-recuadros). El guion de la defensa está en `reports/guion_defensa.md`.
+recuadros).
 
 ## Flujo de trabajo
 

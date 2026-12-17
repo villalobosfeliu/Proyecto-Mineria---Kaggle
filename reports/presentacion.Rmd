@@ -31,7 +31,7 @@ equipo <- tribble(
   ~Integrante,        ~Email,
   "Diego Villalobos", "dvillafe15@alumnes.ub.edu",
   "Lluc González",    "llgonzas10@alumnes.ub.edu",
-  "Ferran Muñoz",     "ferranmr9229@gmail.com",
+  "Ferran Muñoz",     "fmunozro7@alumnes.ub.edu",
   "Mario Sánchez",    "msanchfu25@alumnes.ub.edu"
 )
 resp <- c(negocio = "Todos", datos = "Lluc y Mario", preparacion = "Lluc y Mario",
@@ -88,16 +88,16 @@ priv <- c(final_dist = NA, sl_dist = NA)
 
 # SuperLearner: predicciones fuera de fold de la combinación (pesos de los otros 4 folds)
 sl_mod <- c(xgb = "XGBoost ganador", xgb_cuadratico = "XGBoost error cuadrático", rf = "Random forest ajustado",
-            glm = "GLM penalizado", gam = "GAM Tweedie", svr = "SVR (kernel gaussiano)", knn = "kNN")
+            glm = "GLM penalizado", svr = "SVR (kernel gaussiano)", knn = "kNN")
 sl_o <- sl_r$oof; sl_y <- sl_o$real; sl_f <- sl_o$fold
-sl_Z <- as.matrix(sl_o[names(sl_mod)]); sl_W <- sl_r$pesos_fold[["Todos los modelos"]]
+sl_Z <- as.matrix(sl_o[names(sl_mod)]); sl_W <- sl_r$pesos_fold[["Todos los modelos"]][, names(sl_mod)]
 sl_pred <- numeric(length(sl_y))
 for (k in 1:5) sl_pred[sl_f == k] <- sl_Z[sl_f == k, colnames(sl_W)] %*% sl_W[k, ]
-sl_w  <- sl_r$pesos[["Todos los modelos"]]
-sl_d  <- sl_r$diagnostico |> mutate(nombre = sl_mod[modelo], peso = sl_w[modelo])
+sl_w  <- sl_r$pesos[["Todos los modelos"]][names(sl_mod)]
+sl_d  <- sl_r$diagnostico |> filter(modelo %in% names(sl_mod)) |> mutate(nombre = sl_mod[modelo], peso = sl_w[modelo])
 sl_pf <- sl_r$por_fold[["Todos los modelos"]]; sl_pfx <- sl_r$por_fold_xgb
 sl_con_peso <- sort(sl_w[sl_w > 0.005], decreasing = TRUE)
-sl_corto <- c(xgb = "XGBoost", xgb_cuadratico = "XGB cuadrático", rf = "RF", glm = "GLM", gam = "GAM",
+sl_corto <- c(xgb = "XGBoost", xgb_cuadratico = "XGB cuadrático", rf = "RF", glm = "GLM",
               svr = "SVR", knn = "kNN")
 ```
 

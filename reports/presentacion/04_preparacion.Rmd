@@ -29,6 +29,6 @@
 - **Predictoras candidatas**: las `r length(p05)` de la base preprocesada (viaje, destino,
   alojamiento, transporte, actividades, viajero, valoración y las 12 creadas): factores en el
   *random forest*; *one-hot* en el XGBoost y el GLM; una selección de 16 (categorías raras
-  agrupadas) en el GAM, el SVR y el kNN.
+  agrupadas) en el SVR y el kNN.
 - **Balanceo**: no aplica (regresión). La asimetría del gasto no se corrige recortando: se usa una
   pérdida adecuada (Tweedie).
